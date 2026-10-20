@@ -6,12 +6,12 @@ default:
 
 # Run the CLI with arguments (e.g., `just run scrape https://example.com`)
 run *args="": build
-    go run main.go {{args}}
+    go run main.go {{ args }}
 
 # Build the CLI binary
 build:
-	mkdir -p bin
-	go build -o bin/firecrawl main.go
+    mkdir -p bin
+    go build -o bin/firecrawl main.go
 
 # Run the unit tests
 test:
@@ -27,3 +27,7 @@ vet:
 
 # Run code formatting, vetting and tests
 check: fmt vet test
+
+# Download project dependencies for local development
+setup:
+    go mod download
