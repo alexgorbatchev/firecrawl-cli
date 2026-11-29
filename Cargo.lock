@@ -234,10 +234,12 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 [[package]]
 name = "cli-command-kit"
 version = "0.3.0"
-source = "git+https://github.com/alexgorbatchev/cli-command-kit-rust.git?rev=dead4a60e08c7a84bc77ef329b220bfecd57627b#dead4a60e08c7a84bc77ef329b220bfecd57627b"
+source = "git+https://github.com/alexgorbatchev/cli-command-kit-rust.git?rev=e0c4b362ee18003dca18530b37f2dbcb5fc0069b#e0c4b362ee18003dca18530b37f2dbcb5fc0069b"
 dependencies = [
  "clap",
+ "clap_complete",
  "dirs",
+ "tempfile",
  "terminal_size",
  "unicode-width",
 ]
@@ -428,7 +430,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1266,7 +1268,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1416,7 +1418,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1751,7 +1753,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

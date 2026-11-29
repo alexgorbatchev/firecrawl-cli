@@ -4,11 +4,15 @@ description: Use when scraping a web page, mapping a website, searching web resu
 author: alexgorbatchev
 metadata:
   created_on: 2026-10-14 17:18
-  last_modified: 2026-11-22 14:18
+  last_modified: 2026-11-29 09:59
   status: current
 ---
 
 Set `AGENT=1` for compact JSON results. Read the relevant reference before executing domain commands. This skill describes the local Rust interface; its executable and skill are not published to the source repository's GitHub distribution path.
+
+## Install the skill
+
+Run `firecrawl skill install <dir>` to fetch the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/firecrawl`, and prints `installed: <path>` on success. Run `firecrawl help skill install` for argument help.
 
 ## Global interface
 

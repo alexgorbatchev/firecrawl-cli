@@ -861,7 +861,7 @@ async fn metadata_and_input_validation_stay_offline_and_handle_output_failures()
         assert!(
             skill
                 .1
-                .contains("npx skills add alexgorbatchev/firecrawl-cli --skill firecrawl")
+                .contains("npx skills add alexgorbatchev/firecrawl-cli-rust --skill firecrawl")
         );
         for args in [
             vec!["firecrawl", "skill"],
@@ -1083,5 +1083,52 @@ fn compiled_binary_handles_native_sigint_during_an_actual_http_request() {
     assert_eq!(
         String::from_utf8(result.stderr).unwrap(),
         "ERR: operation cancelled\n"
+    );
+}
+
+#[test]
+fn skill_install_help_and_existing_completion_work() {
+    let binary = env!("CARGO_BIN_EXE_firecrawl");
+    let install = std::process::Command::new(binary)
+        .env("AGENT", "0")
+        .args(["skill", "install", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        install.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    assert!(String::from_utf8(install.stdout).unwrap().contains("<dir>"));
+
+    let parent = std::path::Path::new(binary).parent().unwrap();
+    let collision = std::process::Command::new(binary)
+        .env("AGENT", "0")
+        .args(["skill", "install"])
+        .arg(parent)
+        .output()
+        .unwrap();
+    assert!(!collision.status.success());
+    let diagnostics = [collision.stdout, collision.stderr].concat();
+    assert!(
+        String::from_utf8(diagnostics)
+            .unwrap()
+            .contains("skill destination already exists")
+    );
+
+    let completion = std::process::Command::new(binary)
+        .env("AGENT", "0")
+        .args(["completion", "bash"])
+        .output()
+        .unwrap();
+    assert!(
+        completion.status.success(),
+        "{}",
+        String::from_utf8_lossy(&completion.stderr)
+    );
+    assert!(
+        String::from_utf8(completion.stdout)
+            .unwrap()
+            .contains("complete ")
     );
 }
