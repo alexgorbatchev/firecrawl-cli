@@ -1,0 +1,37 @@
+[package]
+name = "firecrawl-cli"
+version = "1.1.0"
+edition = "2024"
+license = "MIT"
+description = "Scrape pages, map sites, search the web, and manage Firecrawl agent jobs"
+
+[[bin]]
+name = "firecrawl"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+cli-command-kit = { git = "https://github.com/alexgorbatchev/cli-command-kit-rust.git", rev = "e0c4b362ee18003dca18530b37f2dbcb5fc0069b" }
+clap_complete = "4.6.11"
+firecrawl = "=2.22.0"
+humantime = "2.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.27"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio-util = "0.7"
+url = "2.5"
+
+[dev-dependencies]
+tiny_http = "0.12"
+
+[patch.crates-io]
+firecrawl = { path = "vendor/firecrawl" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

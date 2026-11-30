@@ -1,241 +1,178 @@
-# firecrawl
+`firecrawl` retrieves page content, discovers website links, searches the web, and manages autonomous Firecrawl jobs for terminal users and automation.
 
-`firecrawl` is a command-line interface for the [Firecrawl](https://www.firecrawl.dev) API. It is a thin wrapper built on top of the official SDK that provides limited command-line functionality (enabling you to scrape individual web pages, map website structures, search the web, and run browser extraction agents directly from your terminal). 
+# What It Does
 
-Contributions and PRs are welcome to expand coverage of other SDK and API features!
+- **Page content:** Requests Markdown, HTML, links, screenshots, and structured extraction, with browser actions and page filters.
+- **Site discovery:** Maps URLs and optionally includes their titles and descriptions.
+- **Search:** Retrieves web, news, and image results, optionally with scraped page content.
+- **Jobs:** Starts, inspects, and cancels autonomous tasks, with explicit waiting and credit budgets.
+- **Automation:** Returns JSON with `--json` and saves results atomically when requested.
 
----
+# How It Works
 
-## Installation
+- Configure a Firecrawl API endpoint and, when required, an API key.
+- Choose `scrape`, `map`, `search`, or `agent`.
+- The endpoint fetches or discovers the requested content; results go to stdout or the selected output file.
+- `agent <PROMPT>` waits for its result. `agent create` returns a job ID immediately; add `--wait` to poll that same job.
 
-### Prebuilt Binaries (Recommended)
+# How it Really Works
 
-To get started, download the latest prebuilt binary for your platform (Linux, macOS, or Windows) from the [GitHub Releases](https://github.com/alexgorbatchev/firecrawl-cli/releases) page:
+- Requests use the configured endpoint's `/v2` API. The server performs website access and may consume credits; `--max-credits` sets a budget for autonomous tasks.
+- There is no local configuration file or cache. Page-cache options control the server's cache. Schema and browser-action files are read before remote work.
+- One page format prints the first non-empty content returned, in the order Markdown, JSON, HTML, raw HTML, and otherwise the metadata. `--schema` and `--json-prompt` do not count as another format. Multiple formats or `--json` return JSON. With `AGENT=1`, JSON stays compact even with `--pretty`.
+- Results go to stdout; warnings, timing, recovery IDs and errors go to stderr. Output files replace their destination atomically and keep its permissions; their parent directory must already exist.
+- Client deadlines use durations such as `30s`. Endpoint timeouts use milliseconds. `agent --timeout` and `agent create --wait-timeout` bound the complete polling stage after creation.
+- Requests that fail in transport or with HTTP 408, 409 or 5xx are repeated up to three times, after 0.5, 1 and 2 seconds, with a new deadline for each attempt. Agent creation is repeated only when the server could not be reached. Redirects are disabled. If creation or cancellation loses its response, the remote operation can still have succeeded. Inspect server activity or the known job ID before retrying. Interrupting a wait does not cancel the remote job.
+- Exit 0 means success, exit 1 means validation, API, timeout, failed waiting task, or output failure; exit 130 means local cancellation. Inspecting a failed task still succeeds when its status is retrieved successfully.
 
-1. Navigate to the [Releases](https://github.com/alexgorbatchev/firecrawl-cli/releases) tab.
-2. Download the archive appropriate for your OS and CPU architecture (e.g., `firecrawl_0.0.1_linux_amd64.tar.gz`).
-3. Extract the downloaded archive.
-4. Move the `firecrawl` binary into a directory in your system's `PATH` (e.g., `/usr/local/bin` on macOS/Linux).
+# Installation
 
-Once installed, verify that it works by configuring your credentials and executing a basic scrape request targeting an imaginary internal self-hosted Firecrawl instance:
+Download the archive for your platform from [GitHub Releases](https://github.com/alexgorbatchev/firecrawl-cli/releases), such as `firecrawl_1.1.0_linux_amd64.tar.gz`, and put the `firecrawl` executable on `PATH`. Releases cover Linux, macOS, and Windows on amd64 and arm64. Contributor build instructions are in [AGENTS.md](AGENTS.md).
 
-```bash
-# Configure your API key and self-hosted API base URL
-export FIRECRAWL_API_KEY="your-api-key"
-export FIRECRAWL_API_URL="https://firecrawl.internal.co"
+The last revision of the earlier Go implementation is on the `go-legacy` branch.
 
-# Scrape a page using the direct URL positional shortcut
+# Setup
+
+- Set `FIRECRAWL_API_URL` to a [Firecrawl Cloud](https://docs.firecrawl.dev/introduction) or [self-hosted](https://docs.firecrawl.dev/contributing/self-host) endpoint, such as `https://api.firecrawl.dev`. Pass `--api-url` to override it.
+- Set `FIRECRAWL_API_KEY` when the endpoint requires authentication. Self-hosted and keyless-capable endpoints can omit it; the server enforces access limits.
+
+# Quick Start
+
+```sh
 firecrawl https://example.com
-```
-
----
-
-## API Key Configuration
-
-To interact with the Firecrawl API, you must provide your API key. The CLI reads the key from the `FIRECRAWL_API_KEY` environment variable:
-
-```bash
-export FIRECRAWL_API_KEY="your-firecrawl-api-key"
-```
-
-Alternatively, you can supply your API key with every request using the global `--api-key` flag.
-
----
-
-## Global Options
-
-The following flags are persistent across the root command and all subcommands. The CLI strictly uses **double-dash-only flags** (single-character shorthand flags are completely disabled):
-
-- `--api-key string`: The Firecrawl API key (defaults to the `FIRECRAWL_API_KEY` environment variable).
-- `--api-url string`: A custom Firecrawl base URL (defaults to the `FIRECRAWL_API_URL` environment variable).
-- `--timeout duration`: The timeout for API operations (e.g., `30s`, `5m`, defaults to `5m0s`).
-- `--json`: Format and output results as raw JSON instead of human-friendly terminal layouts (ideal for piping and script integrations).
-- `--help`: Display the help message for `firecrawl` or any of its subcommands.
-
----
-
-## Command Reference
-
-### 1. `scrape`
-
-Scrapes a single page and gets its parsed content. You can run it explicitly using `firecrawl scrape` or use the direct URL positional shortcut.
-
-```bash
-# Direct URL Shortcut (defaults to markdown output)
-firecrawl https://example.com
-
-# Explicit scrape command
-firecrawl scrape https://example.com
-
-# Scrape and specify output format (html and screenshots)
-firecrawl scrape https://example.com --format html,screenshot --mobile
-
-# Perform structured JSON extraction from a web page
-firecrawl scrape https://example.com --format json --schema '{"type":"object","properties":{"title":{"type":"string"}}}'
-```
-
-#### Scrape Flags
-- `--format strings`: Output formats (comma-separated): `markdown`, `html`, `rawHtml`, `links`, `screenshot`, `json`, `images`, `summary`, `changeTracking`, `attributes`, `branding` (default: `[markdown]`).
-- `--html`: Shortcut for `--format html`.
-- `--only-main-content`: Extract only main content of the page, excluding headers/footers (default: `true`).
-- `--include-tags strings`: HTML tags to include (comma-separated).
-- `--exclude-tags strings`: HTML tags to exclude (comma-separated).
-- `--wait-for int`: Wait time in milliseconds for JS rendering.
-- `--mobile`: Scrape with mobile user-agent.
-- `--skip-tls-verification`: Skip TLS certificate verification.
-- `--remove-base64-images`: Strip base64-encoded images from the output.
-- `--block-ads`: Block advertising scripts and elements.
-- `--proxy string`: Proxy mode for scraping (e.g., `auto` or `basic`).
-- `--max-age int`: Cache maximum age in seconds.
-- `--store-in-cache`: Store scraped content in the cache.
-- `--lockdown`: Enable strict lockdown browser sandbox mode.
-- `--redact-pii`: Redact personally identifiable information from the scraped content.
-- `--location-country string`: Geolocation targeting ISO country code (e.g., `US`, `DE`).
-- `--location-languages strings`: Geolocation targeting languages (e.g., `en`, `fr`).
-- `--json-prompt string`: Prompt for structured JSON extraction.
-- `--schema string`: JSON schema for structured extraction (inline JSON string).
-- `--schema-file string`: Path to a JSON schema file defining the extraction structure.
-- `--actions string`: JSON actions array to run during scrape (inline JSON).
-- `--actions-file string`: Path to a JSON actions file.
-- `--screenshot`: Take a screenshot of the page.
-- `--full-page-screenshot`: Take a full page screenshot.
-- `--output string`: Save output to file instead of printing.
-- `--pretty`: Pretty print JSON output.
-- `--timing`: Show request timing and duration information.
-
----
-
-### 2. `map`
-
-Discovers and maps URLs belonging to a website.
-
-```bash
-# Map a domain and print the list of discovered URLs
+firecrawl scrape https://example.com --format markdown --output example.md
 firecrawl map https://example.com
-
-# Map domain and include subdomains
-firecrawl map https://example.com --include-subdomains
-
-# Map domain and return metadata details (titles, descriptions)
-firecrawl map https://example.com --detailed --limit 50
+firecrawl search 'Rust HTTP clients' --scrape --json
+firecrawl agent 'Extract product prices' --urls https://example.com --max-credits 10
+firecrawl --version
+firecrawl skill
 ```
 
-#### Map Flags
-- `--limit int`: Maximum URLs to discover (default: `100`).
-- `--search string`: Filter discovered URLs by search query.
-- `--sitemap string`: Sitemap handling mode (`include`, `skip`, `only`) or custom sitemap XML URL.
-- `--include-subdomains`: Include subdomains in the mapped URLs.
-- `--ignore-query-parameters`: Treat URLs with different parameters as same.
-- `--wait`: Wait for map to complete.
-- `--timeout int`: Timeout in seconds for the operation.
-- `--detailed`: Show additional metadata (title, description) for discovered links.
-- `--output string`: Save output to file instead of printing.
-- `--pretty`: Pretty print JSON output.
+Sample Output, from the local map fixture:
 
----
-
-### 3. `search`
-
-Searches the web and optionally scrapes the results.
-
-```bash
-# Search the web for a query and output results
-firecrawl search "firecrawl scraper"
-
-# Limit search results and apply custom scraping rules to matched pages
-firecrawl search "best coffee" --limit 3 --scrape --scrape-formats markdown
+```text
+https://example.com/a
 ```
 
-#### Search Flags
-- `--limit int`: Maximum number of search results to retrieve (default: `5`, max: `100`).
-- `--sources strings`: Sources to search (comma-separated): `web`, `images`, `news`.
-- `--categories strings`: Filter by category (comma-separated): `github`, `research`, `pdf`.
-- `--tbs string`: Time-based search restriction (e.g. `qdr:d` for past day, `qdr:w` for past week).
-- `--location string`: Location targeting parameter for search (e.g. `Berlin,Germany`).
-- `--country string`: ISO country code for geotargeting (default: `US`).
-- `--timeout int`: Timeout in milliseconds (default: `60000`).
-- `--ignore-invalid-urls`: Exclude URLs invalid for other Firecrawl endpoints.
-- `--scrape`: Scrape search results.
-- `--scrape-formats strings`: Formats for scraped content (comma-separated) (default: `[markdown]`).
-- `--only-main-content`: Include only main content when scraping (default: `true`).
-- `--output string`: Save output to file instead of printing.
-- `--pretty`: Pretty print JSON output.
+| Command | Same as |
+| :--- | :--- |
+| `firecrawl <URL>`, `firecrawl scrape <URL>` | `firecrawl page scrape <URL>` |
+| `firecrawl map <URL>` | `firecrawl site map <URL>` |
+| `firecrawl search <QUERY>` | `firecrawl web search <QUERY>` |
+| `firecrawl agent <PROMPT>` | `firecrawl agent create <PROMPT> --wait` |
+| `firecrawl agent <JOB_ID> --status` | `firecrawl agent status <JOB_ID>` |
+| `firecrawl agent <JOB_ID> --cancel` | `firecrawl agent cancel <JOB_ID>` |
 
----
+Use a job ID with `firecrawl agent status <JOB_ID>` or `firecrawl agent cancel <JOB_ID>`. Read the complete [usage guide](skills/firecrawl/SKILL.md) for request details, recovery and generated help commands.
 
-### 4. `agent`
+# Options & Flags
 
-Runs an autonomous AI browser agent to crawl, discover, and extract structured data based on a prompt.
+Global options apply to domain commands. Flags have no short alias unless listed. Booleans accept `--flag` for true, or `--flag=true` and `--flag=false`. Empty environment variables count as unset. Unset endpoint options are not sent, so the server chooses their values.
 
-```bash
-# Prompt the agent to explore and extract pricing plans
-firecrawl agent "Find all plans and prices" --urls https://example.com/pricing --wait
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--api-url <URL>` | — | `FIRECRAWL_API_URL`, otherwise unset | API base URL, required for remote operations. |
+| `--api-key <KEY>` | — | `FIRECRAWL_API_KEY`, otherwise unset | Authentication, when required by the server. |
+| `--request-timeout <DURATION>` | — | `5m` | Positive client deadline per request. |
+| `--json` | — | `false` | Return JSON. |
+| `--help` | `-h` | `false` | Print current command help offline. |
+| `--version` | — | — | Print the raw version offline and return immediately when encountered; trailing commands are not executed. |
 
-# Check status of an existing agent job using Job ID
-firecrawl agent 550e8400-e29b-41d4-a716-446655440000 --status
+`firecrawl <URL>`, `firecrawl scrape <URL>` and `firecrawl page scrape <URL>`. A URL without a scheme is accepted after `scrape`.
 
-# Cancel an active agent job using Job ID
-firecrawl agent 550e8400-e29b-41d4-a716-446655440000 --cancel
-```
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--format <FORMAT>` | — | `markdown` | Repeat or separate formats with commas; see the page reference for accepted names. |
+| `--html` | — | `false` | Select HTML; conflicts with `--format`. |
+| `--only-main-content[=BOOL]` | — | unset | Include only main page content, or with `=false` all of it. |
+| `--include-tags <TAGS>`, `--exclude-tags <TAGS>` | — | unset | Repeated or comma-separated tag filters. |
+| `--wait-for <MS>` | — | unset | Rendering delay in milliseconds. |
+| `--timeout <DURATION>` | — | `5m` | Client deadline, like `--request-timeout`. |
+| `--timeout-ms <MS>` | — | unset | Server scrape timeout, 1000–300000 ms. |
+| `--mobile[=BOOL]` | — | unset | Select mobile browser behavior. |
+| `--skip-tls-verification[=BOOL]` | — | unset | Set target-page certificate checking. |
+| `--remove-base64-images[=BOOL]`, `--block-ads[=BOOL]` | — | unset | Set image removal and ad blocking. |
+| `--proxy <MODE>` | — | unset | Server proxy mode, such as `auto`, `basic`, or `stealth`. |
+| `--max-age <SECONDS>` | — | unset | Maximum server cache age. |
+| `--store-in-cache[=BOOL]`, `--lockdown[=BOOL]`, `--redact-pii[=BOOL]` | — | unset | Server caching, cached-only requests, and personal-data redaction. |
+| `--location-country <CODE>`, `--location-languages <LANGUAGES>` | — | unset | Two-letter country and preferred languages. |
+| `--json-prompt <TEXT>` | — | unset | Describe structured extraction. |
+| `--schema <JSON>`, `--schema-file <PATH>` | — | unset | Inline or file JSON object; mutually exclusive. |
+| `--actions <JSON>`, `--actions-file <PATH>` | — | unset | Inline or file browser-action array; mutually exclusive. |
+| `--screenshot`, `--full-page-screenshot` | — | `false` | Include a normal or full-page screenshot. |
+| `--output <PATH>` | — | unset | Atomically save the result instead of stdout. |
+| `--pretty` | — | `false` | Indent JSON in human mode. |
+| `--timing` | — | `false` | Print request duration on stderr. |
 
-Refer to [AGENTS.md](./AGENTS.md) for a comprehensive guide on prompting, constraints, and dynamic schema configuration.
+`firecrawl map <URL>` and `firecrawl site map <URL>`
 
-#### Agent Flags
-- `--urls strings`: Optional list of seed URLs to focus the agent on (comma-separated).
-- `--model string`: Model to use for the agent run (e.g., `spark-1-mini` or `spark-1-pro`).
-- `--schema string`: JSON schema for structured output (inline JSON string).
-- `--schema-file string`: Path to a JSON schema file defining the extracted structure.
-- `--max-credits int`: Maximum credit budget permitted for the agent run.
-- `--strict-constrain-to-urls`: Enforce strict agent navigation boundaries to seed URLs.
-- `--webhook string`: Webhook URL or configuration JSON.
-- `--status`: Check status of an existing agent job.
-- `--cancel`: Cancel an active agent job.
-- `--wait`: Wait for agent to complete before returning results.
-- `--poll-interval int`: Polling interval in seconds when waiting (default: `5`).
-- `--timeout int`: Timeout in seconds when waiting.
-- `--output string`: Save output to file instead of printing.
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--search <TEXT>` | — | unset | Filter discovered links. |
+| `--sitemap <MODE>` | — | unset | `skip`, `include`, `only`, or another value the server accepts. |
+| `--include-subdomains[=BOOL]`, `--ignore-query-parameters[=BOOL]` | — | unset | Include subdomains and ignore query strings when deduplicating. |
+| `--limit <COUNT>` | — | unset | Maximum links, 1–100000. |
+| `--timeout-ms <MS>` | — | unset | Positive server timeout in milliseconds. |
+| `--timeout <SECONDS>` | — | unset | The same timeout in seconds. |
+| `--wait` | — | `false` | Accepted; mapping always waits. |
+| `--location-country <CODE>`, `--location-languages <LANGUAGES>` | — | unset | Country and preferred languages. |
+| `--detailed` | — | `false` | Include titles and descriptions in human output. |
+| `--output <PATH>` | — | unset | Atomically save the result. |
+| `--pretty` | — | `false` | Indent human-mode JSON. |
 
----
+`firecrawl search <QUERY>` and `firecrawl web search <QUERY>`
 
-## Local Development & Compilation
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--limit <COUNT>` | — | unset | Results per source, 1–100. |
+| `--sources <SOURCES>` | — | server default | `web`, `images`, `news`; repeat or separate with commas. |
+| `--categories <CATEGORIES>` | — | unset | `github`, `research`, `pdf`, `developer`; developer is a separate index and cannot be combined with other categories. |
+| `--tbs <FILTER>` | — | unset | Time filter such as `qdr:w`. |
+| `--location <TEXT>` | — | unset | Geographic search location. |
+| `--country <CODE>` | — | unset | Two-letter country. |
+| `--timeout-ms <MS>`, `--timeout <MS>` | — | unset | Server search timeout. |
+| `--ignore-invalid-urls[=BOOL]` | — | unset | Filter invalid URLs. |
+| `--scrape` | — | `false` | Extract result content. |
+| `--scrape-formats <FORMATS>` | — | `markdown` when scraping | Repeated or comma-separated page formats; requires `--scrape`. |
+| `--scrape-only-main-content[=BOOL]` | — | `true` | Main-content selection when scraping. |
+| `--output <PATH>` | — | unset | Atomically save the result. |
+| `--pretty` | — | `false` | Indent human-mode JSON. |
 
-To build and compile `firecrawl` locally from source:
+`firecrawl agent <PROMPT|JOB_ID>` accepts the task flags of `agent create` below, and these:
 
-### Requirements (Development Only)
-- **Go:** 1.26 or later
-- **just** (optional): Task runner for test orchestration and compilation
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--status` | — | `false` | Print the status of the job ID. |
+| `--cancel` | — | `false` | Cancel the job ID. |
+| `--wait` | — | `false` | Accepted; a prompt always waits. |
+| `--poll-interval <SECONDS>` | — | `5` | Time between status requests. |
+| `--timeout <SECONDS>` | — | `0` | Total wait; `0` means 300. |
 
-### Building from Source
+`firecrawl agent create <PROMPT>`
 
-```bash
-# Using just
-just build
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--urls <URLS>` | — | unset | Repeated or comma-separated starting URLs. |
+| `--schema <JSON>`, `--schema-file <PATH>` | — | unset | Inline or file JSON object; mutually exclusive. |
+| `--max-credits <COUNT>` | — | unset | Positive task credit budget. |
+| `--strict-constrain-to-urls[=BOOL]` | — | unset | Constrain exploration; requires `--urls`. |
+| `--model <MODEL>` | — | unset | Server model name, such as `spark-2`. |
+| `--webhook <URL_OR_JSON>` | — | unset | Notification URL or native webhook object. |
+| `--wait` | — | `false` | Poll the created task. |
+| `--poll-interval <DURATION>` | — | `5s` | Positive interval between status requests. |
+| `--wait-timeout <DURATION>` | — | `5m` | Positive total polling deadline. |
+| `--output <PATH>` | — | unset | Atomically save the result. |
+| `--pretty` | — | `false` | Indent human-mode JSON. |
 
-# Or using Go directly
-mkdir -p bin
-go build -o bin/firecrawl main.go
-```
+`firecrawl agent status <JOB_ID>` and `firecrawl agent cancel <JOB_ID>` each accept:
 
-The compiled binary is outputted to `./bin/firecrawl`.
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--output <PATH>` | — | unset | Atomically save the result. |
+| `--pretty` | — | `false` | Indent human-mode JSON. |
 
-### Code Health & Testing
+`firecrawl completion <SHELL>` generates Bash, Zsh, Fish, PowerShell or Elvish completions offline. `firecrawl skill` prints the Skills CLI install command and source skill URL offline.
 
-The repository provides automated tasks for formatting, vetting, and unit testing:
+# License
 
-```bash
-# Run all code quality checks (formatting, vetting, testing)
-just check
-
-# Run Go static analysis (vet)
-just vet
-
-# Execute unit tests
-just test
-
-# Format all Go source files
-just fmt
-```
-
----
-
-This project is licensed under the [MIT License](./LICENSE).
+[MIT](LICENSE), Alex Gorbatchev; upstream SDK attribution and licensing declarations are retained in [DEPENDENCIES.md](DEPENDENCIES.md).

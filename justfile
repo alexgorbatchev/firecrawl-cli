@@ -1,33 +1,38 @@
-# Justfile for firecrawl task runner
-
-# Default command to show available tasks
 default:
     @just --list
 
-# Run the CLI with arguments (e.g., `just run scrape https://example.com`)
-run *args="": build
-    go run main.go {{ args }}
-
-# Build the CLI binary
-build:
-    mkdir -p bin
-    go build -o bin/firecrawl main.go
-
-# Run the unit tests
-test:
-    go test -v ./...
-
-# Format Go source files
-fmt:
-    go fmt ./...
-
-# Run Go static analysis (vet)
-vet:
-    go vet ./...
-
-# Run code formatting, vetting and tests
-check: fmt vet test
-
-# Download project dependencies for local development
+# Prepare development dependencies
 setup:
-    go mod download
+    rustup component add clippy rustfmt llvm-tools-preview
+    command -v cargo-llvm-cov >/dev/null || cargo install --locked cargo-llvm-cov
+    cargo fetch --locked
+
+run *args:
+    cargo run --locked --bin firecrawl -- {{args}}
+
+run-ai *args:
+    AGENT=1 cargo run --locked --bin firecrawl -- {{args}}
+
+build:
+    cargo build --locked --release --bin firecrawl
+    mkdir -p bin
+    cp target/release/firecrawl bin/firecrawl
+
+test:
+    cargo test --locked --all-targets
+
+fmt:
+    rustfmt --edition 2024 --config skip_children=true src/args.rs src/options.rs src/output.rs src/runtime.rs src/lib.rs src/main.rs tests/parity.rs tests/sdk.rs tests/workflows.rs tests/documentation.rs
+
+lint:
+    rustfmt --check --edition 2024 --config skip_children=true src/args.rs src/options.rs src/output.rs src/runtime.rs src/lib.rs src/main.rs tests/parity.rs tests/sdk.rs tests/workflows.rs tests/documentation.rs
+    cargo clippy --locked --all-targets -- -D warnings
+
+coverage:
+    cargo llvm-cov --locked --all-targets --ignore-filename-regex '/vendor/' --fail-under-lines 90
+
+doc:
+    RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
+    cargo test --locked --doc
+
+check: lint test coverage doc
