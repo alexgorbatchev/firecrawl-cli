@@ -1,3 +1,12 @@
+default:
+    @just --list
+
+# Prepare development dependencies
+setup:
+    rustup component add clippy rustfmt llvm-tools-preview
+    command -v cargo-llvm-cov >/dev/null || cargo install --locked cargo-llvm-cov
+    cargo fetch --locked
+
 run *args:
     cargo run --locked --bin firecrawl -- {{args}}
 
@@ -12,8 +21,11 @@ build:
 test:
     cargo test --locked --all-targets
 
+fmt:
+    rustfmt --edition 2024 --config skip_children=true src/args.rs src/options.rs src/output.rs src/runtime.rs src/lib.rs src/main.rs tests/parity.rs tests/sdk.rs tests/workflows.rs tests/documentation.rs
+
 lint:
-    rustfmt --check --edition 2024 --config skip_children=true src/args.rs src/options.rs src/output.rs src/runtime.rs src/lib.rs src/main.rs tests/sdk.rs tests/workflows.rs tests/documentation.rs
+    rustfmt --check --edition 2024 --config skip_children=true src/args.rs src/options.rs src/output.rs src/runtime.rs src/lib.rs src/main.rs tests/parity.rs tests/sdk.rs tests/workflows.rs tests/documentation.rs
     cargo clippy --locked --all-targets -- -D warnings
 
 coverage:
