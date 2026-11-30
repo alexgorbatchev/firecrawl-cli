@@ -289,9 +289,10 @@ pub fn command() -> Command {
             )
             .arg(list("format", "Comma-separated output formats").conflicts_with("html"))
             .arg(flag("html", "Return HTML instead of Markdown"))
-            .arg(
-                boolean("only-main-content", "Extract the main page content").default_value("true"),
-            )
+            .arg(boolean(
+                "only-main-content",
+                "Extract only the main page content",
+            ))
             .arg(list("include-tags", "Comma-separated tags to include"))
             .arg(list("exclude-tags", "Comma-separated tags to exclude"))
             .arg(
@@ -303,9 +304,12 @@ pub fn command() -> Command {
                     .value_parser(value_parser!(u32).range(1000..=300000)),
             )
             .arg(
-                option("timeout", "Maximum time for the API request")
-                    .value_parser(deadline)
-                    .value_name("DURATION"),
+                option(
+                    "timeout",
+                    "Maximum time for each attempt of the API request",
+                )
+                .value_parser(deadline)
+                .value_name("DURATION"),
             )
             .arg(boolean("mobile", "Use a mobile browser"))
             .arg(boolean(
@@ -383,7 +387,6 @@ pub fn command() -> Command {
             ))
             .arg(
                 option("limit", "Maximum number of discovered links")
-                    .default_value("100")
                     .value_parser(value_parser!(u32).range(1..=100000)),
             )
             .arg(
@@ -420,7 +423,6 @@ pub fn command() -> Command {
             )
             .arg(
                 option("limit", "Maximum number of search results")
-                    .default_value("5")
                     .value_parser(value_parser!(u32).range(1..=100)),
             )
             .arg(list(
@@ -433,14 +435,9 @@ pub fn command() -> Command {
             ))
             .arg(option("tbs", "Time filter, such as qdr:d or qdr:w"))
             .arg(option("location", "Geographic search location"))
-            .arg(
-                option("country", "Two-letter country for search")
-                    .default_value("US")
-                    .value_parser(country),
-            )
+            .arg(option("country", "Two-letter country for search").value_parser(country))
             .arg(
                 option("timeout-ms", "Server search timeout, in milliseconds")
-                    .default_value("60000")
                     .value_parser(value_parser!(u32).range(1..)),
             )
             .arg(
@@ -558,10 +555,13 @@ pub fn command() -> Command {
                 .value_parser(api_url),
         )
         .arg(
-            option("request-timeout", "Maximum time for each API request")
-                .global(true)
-                .default_value("5m")
-                .value_parser(duration),
+            option(
+                "request-timeout",
+                "Maximum time for each attempt of an API request",
+            )
+            .global(true)
+            .default_value("5m")
+            .value_parser(duration),
         )
         .arg(flag("json", "Return JSON output").global(true))
         .arg(

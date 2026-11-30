@@ -19,7 +19,7 @@ impl Client {
         url: &str,
         options: &ScrapeOptions,
     ) -> Result<Value, FirecrawlError> {
-        let body = request_body(options, Some(("url", url)))?;
+        let body = with_origin(request_body(options, Some(("url", url)))?);
         self.post_raw("/scrape", &body, "scrape").await
     }
 
@@ -35,7 +35,7 @@ impl Client {
         query: &str,
         options: &SearchOptions,
     ) -> Result<Value, FirecrawlError> {
-        let body = request_body(options, Some(("query", query)))?;
+        let body = with_origin(request_body(options, Some(("query", query)))?);
         self.post_raw("/search", &body, "search").await
     }
 
@@ -120,15 +120,19 @@ fn request_body(
     subject: Option<(&str, &str)>,
 ) -> Result<Value, FirecrawlError> {
     let mut body = serde_json::to_value(options).map_err(FirecrawlError::ResponseParseError)?;
+    if let (Some(fields), Some((name, value))) = (body.as_object_mut(), subject) {
+        fields.insert(name.to_string(), Value::from(value));
+    }
+    Ok(body)
+}
+
+fn with_origin(mut body: Value) -> Value {
     if let Some(fields) = body.as_object_mut() {
-        if let Some((name, value)) = subject {
-            fields.insert(name.to_string(), Value::from(value));
-        }
         fields
             .entry("origin")
             .or_insert_with(|| Value::from(format!("rust-sdk@{}", env!("CARGO_PKG_VERSION"))));
     }
-    Ok(body)
+    body
 }
 
 fn error_message(value: &Value) -> Option<String> {

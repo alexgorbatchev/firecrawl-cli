@@ -4,7 +4,7 @@ description: Use when scraping a web page, mapping a website, searching web resu
 author: alexgorbatchev
 metadata:
   created_on: 2026-10-14 17:18
-  last_modified: 2026-11-30 15:00
+  last_modified: 2026-11-30 17:00
   status: current
 ---
 
@@ -24,7 +24,7 @@ All commands accept `--help`/`-h`, which prints help without API access. The roo
 | :--- | :--- | :--- | :--- |
 | `--api-url` | string: HTTP/HTTPS base URL | `FIRECRAWL_API_URL`, otherwise unset | Required for API commands. No embedded credentials, query or fragment. A base path is supported; the SDK appends `/v2`. |
 | `--api-key` | string | `FIRECRAWL_API_KEY`, otherwise unset | Optional authentication for self-hosted/keyless-capable endpoints; the server enforces endpoint authorization. Hidden in help environment values. |
-| `--request-timeout` | positive duration | `5m` | Per-request deadline, such as `30s` or `2m`. |
+| `--request-timeout` | positive duration | `5m` | Deadline of each attempt, such as `30s` or `2m`. |
 | `--json` | bool flag | `false` | Return JSON. `AGENT=1`, `true`, or `yes` makes it compact but does not select it. |
 
 Global flags can appear before or after domain commands. A schema is a JSON object. URLs are HTTP/HTTPS URLs without embedded credentials; the scheme may be omitted after a command. Empty environment variables count as unset. Bool flags accept `--flag`, `--flag=true` or `--flag=false`. Job IDs contain 1–128 ASCII letters, digits, underscores or hyphens. Inline flags are parsed before operations; file input is read before API work.
@@ -33,9 +33,9 @@ Global flags can appear before or after domain commands. A schema is a JSON obje
 
 Domain results go to stdout unless `--output PATH` selects atomic file replacement. Parent directories must exist. New output files get ordinary permissions, existing ones keep theirs, symbolic links are followed, and devices are written to directly. No local config/cache is maintained. Remote operations can consume credits or cause the server to fetch pages; agent creation starts remote work and cancellation mutates the selected task. Status polling reads the existing task.
 
-`--pretty` defaults to false and indents JSON in human mode. Agent mode stays compact. Timing, warnings, and waiting job IDs use stderr. A raw single-format page result is text or JSON for its selected field; multiple formats or `--json` return the server's document with every field. Map JSON is `{links,warning?}`; search JSON is `{web,news,images}` plus `id`, `creditsUsed`, `warning` and `warnings` when sent. Job operations return the server's JSON except cancel's `{success,id,cancelled}` result.
+`--pretty` defaults to false and indents JSON in human mode. Agent mode stays compact. Timing, warnings, and waiting job IDs use stderr. A single-format page result is the first content returned (see [pages](references/pages.md)); multiple formats or `--json` return the server's document with every field. Map JSON is `{links,warning?}`; search JSON is `{web,news,images}` plus `id`, `creditsUsed`, `warning` and `warnings` when sent. Job operations return the server's JSON except cancel's `{success,id,cancelled}` result.
 
-Exit 0 means the command completed, exit 1 means validation, input, HTTP/API, timeout, failed waiting task, or output error; exit 130 means local cancellation. An agent status inspection reports a failed task's status successfully if the status API itself succeeds. Waiting commands fail for failed/cancelled terminal task states; `firecrawl agent PROMPT` first prints that status. Errors print once on stderr. Interrupted or failed creation/cancellation can have an uncertain remote outcome; inspect the task/server before retrying. Redirects and automatic request retries are disabled. Local cancellation stops polling/request work and does not automatically cancel a remote task.
+Exit 0 means the command completed, exit 1 means validation, input, HTTP/API, timeout, failed waiting task, or output error; exit 130 means local cancellation. An agent status inspection reports a failed task's status successfully if the status API itself succeeds. Waiting commands fail for failed/cancelled terminal task states; `firecrawl agent PROMPT` first prints that status. Errors print once on stderr. Interrupted or failed creation/cancellation can have an uncertain remote outcome; inspect the task/server before retrying. Requests that fail in transport or with HTTP 408, 409 or 5xx are repeated up to three times, after 0.5, 1 and 2 seconds, with a new deadline for each attempt. Agent creation is repeated only when the server could not be reached. Redirects are disabled. Local cancellation stops polling/request work and does not automatically cancel a remote task.
 
 ## References
 

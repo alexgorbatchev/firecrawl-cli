@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 17:18
-last_modified: 2026-11-30 15:00
+last_modified: 2026-11-30 17:00
 status: current
 ---
 
@@ -38,7 +38,7 @@ The Go commands `scrape`, `map`, `search`, `agent` and the direct-URL shortcut k
 
 Source handlers ignore full-page screenshots, search country/timeout, and agent poll/timeout flags. Rust applies them through native API fields and an explicit polling workflow. `agent <PROMPT>` always waits, as in Go. `--request-timeout`, and `--timeout` on page commands, is a client deadline; `--timeout-ms` is an endpoint timeout. `map --timeout` is in seconds and is sent as milliseconds, where the source sent the number of seconds as milliseconds. Results go to stdout; the source wrote them to stderr. A waiting task that fails exits 1 after printing its status, where the source exited 0.
 
-Single-format output selects the requested field, rather than an unrelated Markdown field returned alongside it. Timing always uses stderr. Cancel honors `--output`. Schema/action inline and file inputs are mutually exclusive. Output is atomically replaced. Limits are validated before requests; documented CLI defaults of 100 map links and five search results are explicitly sent rather than silently adopting changing server defaults.
+Timing always uses stderr. Cancel honors `--output`. Schema/action inline and file inputs are mutually exclusive. Output is atomically replaced. Limits are validated before requests; unset options are not sent.
 
 The server defines which formats, proxy modes, sitemap modes, sources, categories and models it accepts, so the CLI sends them unchanged. It checks only that `developer`, a separate index, is not combined with other categories. The server's [notice middleware](https://github.com/firecrawl/firecrawl/blob/main/apps/api/src/lib/deprecations.ts) adds string-array `warnings`; these are retained and displayed.
 

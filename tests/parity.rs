@@ -86,13 +86,13 @@ fn page() -> Vec<(u16, Value)> {
 fn direct_urls_and_scrape_accept_every_page_option_and_print_content() {
     for (args, expected) in [
         (vec!["https://example.com"], "# Title\n"),
-        (vec!["https://example.com", "--html"], "<h1>Title</h1>\n"),
+        (vec!["https://example.com", "--html"], "# Title\n"),
         (vec!["scrape", "https://example.com"], "# Title\n"),
         (vec!["scrape", "example.com"], "# Title\n"),
         (vec!["page", "scrape", "https://example.com"], "# Title\n"),
         (
-            vec!["scrape", "https://example.com", "--format", "json"],
-            "{\n  \"n\": 1\n}\n",
+            vec!["scrape", "https://example.com", "--format", "html"],
+            "# Title\n",
         ),
     ] {
         let fixture = Fixture::new(page());
@@ -100,6 +100,11 @@ fn direct_urls_and_scrape_accept_every_page_option_and_print_content() {
         let body = fixture.body();
         let url = args.iter().find(|arg| arg.contains("example")).unwrap();
         assert_eq!(body["url"], *url);
+        let html = args.iter().any(|arg| arg.contains("html"));
+        assert_eq!(
+            body["formats"],
+            json!([if html { "html" } else { "markdown" }])
+        );
     }
     // Agent mode prints the same content; only --json selects JSON.
     let fixture = Fixture::new(page());
@@ -210,18 +215,19 @@ fn client_deadlines_accept_go_durations() {
         ("1.5x", false),
         ("", false),
     ] {
-        // The unreachable endpoint fails only after the arguments are accepted.
-        let output = cli(&["scrape", "https://example.com", "--timeout", value])
-            .env("FIRECRAWL_API_URL", "http://127.0.0.1:1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(
-            !stderr.contains("invalid value"),
-            valid,
-            "{value}: {stderr}"
-        );
+        let fixture = valid.then(|| Fixture::new(page()));
+        let mut command = cli(&["scrape", "https://example.com", "--timeout", value]);
+        if let Some(fixture) = &fixture {
+            command.env("FIRECRAWL_API_URL", &fixture.url);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.success(), valid, "{value}: {output:?}");
+        if let Some(fixture) = fixture {
+            fixture.worker.join().unwrap();
+        } else {
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains("invalid value"), "{value}: {stderr}");
+        }
     }
 }
 
@@ -420,9 +426,9 @@ fn server_error_messages_reach_the_user() {
             "Agent job not found",
         ),
         (401, json!({"error":"Unauthorized"}), "Unauthorized"),
-        (502, json!({"message":"bad gateway"}), "bad gateway"),
-        (500, json!({"error":null}), "500"),
-        (500, json!({"error":{"code":7}}), "{\"code\":7}"),
+        (400, json!({"message":"bad request"}), "bad request"),
+        (429, json!({"error":null}), "429"),
+        (403, json!({"error":{"code":7}}), "{\"code\":7}"),
     ] {
         let fixture = Fixture::new(vec![(code, body)]);
         let output = fixture.run(&["agent", "job-1", "--status"]);
@@ -508,4 +514,266 @@ fn output_files_get_ordinary_permissions_and_keep_existing_ones() {
     let output = fixture.run(&["scrape", "https://example.com", "--output", "/dev/stdout"]);
     assert_eq!(stdout(&output), "# Title");
     fixture.worker.join().unwrap();
+}
+
+/// Runs the command against a fixture and returns the body it received.
+fn sent(args: &[&str], response: Value) -> Value {
+    let fixture = Fixture::new(vec![(200, response)]);
+    let output = fixture.run(args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    let mut body = fixture.body();
+    // The client identifies itself on these two endpoints only.
+    if args.iter().any(|arg| matches!(*arg, "scrape" | "search")) {
+        let origin = body.as_object_mut().unwrap().remove("origin").unwrap();
+        assert!(origin.as_str().unwrap().starts_with("rust-sdk@"));
+    }
+    body
+}
+
+#[test]
+fn unset_options_are_absent_from_request_bodies() {
+    let data = || json!({"success":true,"data":{"markdown":"x"}});
+    let links = || json!({"success":true,"links":[]});
+    for (args, response, expected) in [
+        (
+            vec!["scrape", "https://e"],
+            data(),
+            json!({"url":"https://e","formats":["markdown"]}),
+        ),
+        (
+            vec!["scrape", "https://e", "--html"],
+            data(),
+            json!({"url":"https://e","formats":["html"]}),
+        ),
+        (
+            vec!["scrape", "https://e", "--only-main-content"],
+            data(),
+            json!({"url":"https://e","formats":["markdown"],"onlyMainContent":true}),
+        ),
+        (
+            vec!["scrape", "https://e", "--only-main-content=false"],
+            data(),
+            json!({"url":"https://e","formats":["markdown"],"onlyMainContent":false}),
+        ),
+        (
+            vec!["scrape", "https://e", "--schema", r#"{"type":"object"}"#],
+            data(),
+            json!({"url":"https://e","formats":["markdown",{"type":"json","schema":{"type":"object"}}]}),
+        ),
+        (
+            vec!["map", "https://e"],
+            links(),
+            json!({"url":"https://e"}),
+        ),
+        (
+            vec!["map", "https://e", "--limit", "100"],
+            links(),
+            json!({"url":"https://e","limit":100}),
+        ),
+        (vec!["search", "q"], data(), json!({"query":"q"})),
+        (
+            vec![
+                "search",
+                "q",
+                "--limit",
+                "5",
+                "--country",
+                "US",
+                "--timeout",
+                "60000",
+            ],
+            data(),
+            json!({"query":"q","limit":5,"country":"US","timeout":60000}),
+        ),
+        (
+            vec!["search", "q", "--scrape"],
+            data(),
+            json!({"query":"q","scrapeOptions":{"formats":["markdown"],"onlyMainContent":true}}),
+        ),
+        (
+            vec!["agent", "create", "p"],
+            json!({"success":true,"id":"job-1"}),
+            json!({"prompt":"p"}),
+        ),
+    ] {
+        assert_eq!(sent(&args, response), expected, "{args:?}");
+    }
+    // The shortcut has its own copy of the options.
+    let fixture = Fixture::new(page());
+    stdout(&fixture.run(&["https://e"]));
+    assert!(fixture.body().get("onlyMainContent").is_none());
+}
+
+#[test]
+fn transient_failures_are_repeated_three_times_with_doubling_delays() {
+    let workers = [
+        (408, vec!["scrape", "https://e"]),
+        (409, vec!["map", "https://e"]),
+        (500, vec!["search", "q"]),
+        (503, vec!["agent", "job-1", "--status"]),
+        (599, vec!["agent", "job-1", "--cancel"]),
+    ]
+    .map(|(code, args)| {
+        std::thread::spawn(move || {
+            let error = (code, json!({"success":false,"error":"still broken"}));
+            let fixture = Fixture::new(vec![error; 4]);
+            let started = std::time::Instant::now();
+            let output = fixture.run(&args);
+            let elapsed = started.elapsed();
+            assert_eq!(output.status.code(), Some(1), "{args:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains("still broken"), "{stderr}");
+            // 0.5, 1 and 2 seconds.
+            assert!(elapsed >= Duration::from_millis(3500), "{elapsed:?}");
+            assert!(elapsed < Duration::from_secs(9), "{elapsed:?}");
+            let requests = fixture.worker.join().unwrap();
+            assert_eq!(requests.len(), 4);
+            assert!(requests.windows(2).all(|pair| pair[0] == pair[1]));
+        })
+    });
+    for worker in workers {
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn a_repeated_request_can_succeed_and_final_errors_are_not_repeated() {
+    let mut responses = vec![(502, json!({"error":"bad gateway"}))];
+    responses.extend(page());
+    let fixture = Fixture::new(responses);
+    assert_eq!(stdout(&fixture.run(&["scrape", "https://e"])), "# Title\n");
+    assert_eq!(fixture.worker.join().unwrap().len(), 2);
+
+    // Polling survives one failure and the task is created once.
+    let fixture = Fixture::new(vec![
+        (200, json!({"success":true,"id":"job-1"})),
+        (500, json!({})),
+        (200, json!({"success":true,"status":"completed"})),
+    ]);
+    stdout(&fixture.run(&["agent", "find prices"]));
+    let requests = fixture.worker.join().unwrap();
+    let methods: Vec<_> = requests.iter().map(|request| request.0.as_str()).collect();
+    assert_eq!(methods, ["POST", "GET", "GET"]);
+
+    for code in [400, 401, 402, 404, 429] {
+        let fixture = Fixture::new(vec![(code, json!({"error":"final"}))]);
+        let output = fixture.run(&["scrape", "https://e"]);
+        assert_eq!(output.status.code(), Some(1));
+        // A second attempt would report the closed fixture instead.
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("final"), "{code}: {stderr}");
+        assert_eq!(fixture.worker.join().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn dropped_connections_repeat_reads_but_never_agent_creation() {
+    use std::io::Read;
+    for (args, expected) in [
+        (vec!["map", "https://e"], 4),
+        (vec!["agent", "create", "p"], 1),
+        (vec!["agent", "p"], 1),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let mut child = cli(&args)
+            .env("FIRECRAWL_API_URL", url)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut accepted = 0;
+        let status = loop {
+            if let Ok((mut stream, _)) = listener.accept() {
+                accepted += 1;
+                // Receive the request, then close without answering.
+                stream
+                    .set_nonblocking(false)
+                    .and_then(|()| stream.read(&mut [0; 4096]))
+                    .unwrap();
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(status.code(), Some(1));
+        assert_eq!(accepted, expected, "{args:?}");
+    }
+}
+
+#[test]
+fn agent_creation_repeats_only_while_the_server_is_unreachable() {
+    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = reserved.local_addr().unwrap();
+    drop(reserved);
+    let started = std::time::Instant::now();
+    let output = cli(&["agent", "create", "p"])
+        .env("FIRECRAWL_API_URL", format!("http://{address}"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(started.elapsed() >= Duration::from_millis(3500));
+    for code in [408, 409, 500, 502, 503] {
+        let fixture = Fixture::new(vec![(code, json!({"success":true,"id":"job-1"}))]);
+        assert_eq!(
+            fixture.run(&["agent", "create", "p"]).status.code(),
+            Some(1)
+        );
+        assert_eq!(fixture.worker.join().unwrap().len(), 1, "{code}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cancellation_interrupts_the_delay_between_attempts() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let mut child = cli(&["scrape", "https://e"])
+        .env(
+            "FIRECRAWL_API_URL",
+            format!("http://{}", server.server_addr()),
+        )
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Two failures leave the command in its one-second delay.
+    for _ in 0..2 {
+        let request = server
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        request.respond(tiny_http::Response::empty(503)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let interrupted = std::time::Instant::now();
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(interrupted.elapsed() < Duration::from_millis(700));
+    assert!(server.try_recv().unwrap().is_none());
+}
+
+#[test]
+fn attempts_have_their_own_deadline() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr());
+    let output = std::thread::spawn(move || {
+        cli(&["scrape", "https://e", "--timeout", "300ms"])
+            .env("FIRECRAWL_API_URL", url)
+            .output()
+            .unwrap()
+    });
+    let mut held = Vec::new();
+    while let Some(request) = server.recv_timeout(Duration::from_secs(4)).unwrap() {
+        held.push(request);
+        if held.len() == 4 {
+            break;
+        }
+    }
+    let output = output.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(held.len(), 4);
 }

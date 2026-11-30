@@ -66,26 +66,32 @@ fn save(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Several formats print the document. One prints the first content returned,
+/// in a fixed order that does not depend on the format's name, or the metadata.
 pub fn document(
     doc: &Value,
-    formats: &[firecrawl::Format],
+    several: bool,
     as_json: bool,
     human: bool,
     pretty: bool,
 ) -> Result<String> {
-    if as_json || formats.len() > 1 {
+    if as_json || several {
         return json(doc, pretty || as_json && human);
     }
-    let format = serde_json::to_value(&formats[0])?;
-    let name = format
-        .as_str()
-        .or_else(|| format.get("type").and_then(Value::as_str))
-        .context("output format has no name")?;
-    match doc.get(name) {
-        Some(Value::String(text)) => Ok(text.clone()),
-        Some(content) if !content.is_null() => json(content, human),
-        _ => json(doc, human),
+    let markdown = field(doc, "markdown");
+    if !markdown.is_empty() {
+        return Ok(markdown.into());
     }
+    if let Some(extracted) = doc.get("json").filter(|value| !value.is_null()) {
+        return json(extracted, human);
+    }
+    for name in ["html", "rawHtml"] {
+        let content = field(doc, name);
+        if !content.is_empty() {
+            return Ok(content.into());
+        }
+    }
+    json(doc.get("metadata").unwrap_or(&Value::Null), human)
 }
 
 /// Reduces a map response to its links, as objects, and its warning.

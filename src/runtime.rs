@@ -6,15 +6,66 @@ use serde_json::Value;
 use std::{future::Future, io::Write, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-async fn request<T>(
+const RETRIES: u32 = 3;
+const FIRST_DELAY: Duration = Duration::from_millis(500);
+
+/// Whether a request can be sent again after a failure.
+#[derive(Clone, Copy)]
+enum Replay {
+    /// Repeating the request has no further effect.
+    Any,
+    /// The request starts work, so only one that never reached the server repeats.
+    Undelivered,
+}
+
+impl Replay {
+    fn allows(self, error: &firecrawl::FirecrawlError) -> bool {
+        use firecrawl::FirecrawlError::{HttpError, HttpRequestFailed, ResponseParseErrorText};
+        match (self, error) {
+            (Self::Undelivered, HttpError(_, error)) => error.is_connect(),
+            (Self::Undelivered, _) => false,
+            (Self::Any, HttpError(_, error)) => !error.is_builder(),
+            (Self::Any, ResponseParseErrorText(_)) => true,
+            (Self::Any, HttpRequestFailed(_, status, _)) => {
+                matches!(status, 408 | 409) || *status >= 500
+            }
+            (Self::Any, _) => false,
+        }
+    }
+}
+
+/// Sends a request under a deadline for each attempt, repeating transport
+/// failures and transient statuses with doubling delays.
+async fn request<T, F>(
     timeout: Duration,
     cancel: &CancellationToken,
-    future: impl Future<Output = Result<T, firecrawl::FirecrawlError>>,
-) -> Result<T> {
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err(ApiError::Cancelled.into()),
-        result = tokio::time::timeout(timeout, future) => result.map_err(|_| ApiError::Timeout)?.map_err(Into::into),
+    replay: Replay,
+    send: impl Fn() -> F,
+) -> Result<T>
+where
+    F: Future<Output = Result<T, firecrawl::FirecrawlError>>,
+{
+    let mut attempt = 0;
+    loop {
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ApiError::Cancelled.into()),
+            result = tokio::time::timeout(timeout, send()) => result,
+        };
+        let (repeat, error) = match outcome {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => (replay.allows(&error), error.into()),
+            Err(_) => (matches!(replay, Replay::Any), ApiError::Timeout.into()),
+        };
+        if !repeat || attempt == RETRIES {
+            return Err(error);
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ApiError::Cancelled.into()),
+            _ = tokio::time::sleep(FIRST_DELAY * 2_u32.pow(attempt)) => {}
+        }
+        attempt += 1;
     }
 }
 
@@ -59,7 +110,10 @@ async fn wait(
 ) -> Result<Value> {
     let workflow = async {
         loop {
-            let status = request(timeout, cancel, client.get_agent_status_raw(id)).await?;
+            let status = request(timeout, cancel, Replay::Any, || {
+                client.get_agent_status_raw(id)
+            })
+            .await?;
             if matches!(
                 text(&status, "status"),
                 Some("completed" | "failed" | "cancelled")
@@ -100,7 +154,7 @@ async fn start(
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Result<(String, Value)> {
-    let task = request(timeout, cancel, client.start_agent_raw(options))
+    let task = request(timeout, cancel, Replay::Undelivered, || client.start_agent_raw(options))
         .await
         .context("agent creation did not produce a confirmed job ID; the server may have created a task; inspect the server before retrying")?;
     let id = text(&task, "id").unwrap_or_default().to_owned();
@@ -118,7 +172,7 @@ async fn cancel_task(
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    let response = request(timeout, cancel, client.cancel_agent_raw(id))
+    let response = request(timeout, cancel, Replay::Any, || client.cancel_agent_raw(id))
         .await
         .with_context(|| {
             format!("cancellation of job {id} is unconfirmed; inspect its status before retrying")
@@ -173,14 +227,12 @@ pub async fn perform(
             {
                 timeout = *deadline;
             }
-            let options = options::scrape(args)?;
+            let (options, several) = options::scrape(args)?;
             let client = client(matches, timeout)?;
             let started = std::time::Instant::now();
-            let response = request(
-                timeout,
-                cancel,
-                client.scrape_raw(args.get_one::<String>("URL").unwrap(), &options),
-            )
+            let response = request(timeout, cancel, Replay::Any, || {
+                client.scrape_raw(args.get_one::<String>("URL").unwrap(), &options)
+            })
             .await?;
             if args.get_flag("timing") {
                 writeln!(
@@ -196,22 +248,14 @@ pub async fn perform(
                     break;
                 }
             }
-            output::document(
-                document,
-                options.formats.as_deref().unwrap(),
-                as_json,
-                human,
-                pretty,
-            )?
+            output::document(document, several, as_json, human, pretty)?
         }
         ["map"] | ["site", "map"] => {
             let options = options::map(args)?;
             let client = client(matches, timeout)?;
-            let response = request(
-                timeout,
-                cancel,
-                client.map_raw(args.get_one::<String>("URL").unwrap(), &options),
-            )
+            let response = request(timeout, cancel, Replay::Any, || {
+                client.map_raw(args.get_one::<String>("URL").unwrap(), &options)
+            })
             .await?;
             output::warning(text(&response, "warning"), diagnostics, mode)?;
             let data = output::map_data(&response)?;
@@ -224,11 +268,9 @@ pub async fn perform(
         ["search"] | ["web", "search"] => {
             let options = options::search(args)?;
             let client = client(matches, timeout)?;
-            let response = request(
-                timeout,
-                cancel,
-                client.search_raw(args.get_one::<String>("QUERY").unwrap(), &options),
-            )
+            let response = request(timeout, cancel, Replay::Any, || {
+                client.search_raw(args.get_one::<String>("QUERY").unwrap(), &options)
+            })
             .await?;
             output::warning(text(&response, "warning"), diagnostics, mode)?;
             let warnings = response.get("warnings").and_then(Value::as_array);
@@ -253,7 +295,10 @@ pub async fn perform(
             let client = client(matches, timeout)?;
             let id = args::job_id(args.get_one::<String>("PROMPT").unwrap())
                 .map_err(anyhow::Error::msg)?;
-            let status = request(timeout, cancel, client.get_agent_status_raw(&id)).await?;
+            let status = request(timeout, cancel, Replay::Any, || {
+                client.get_agent_status_raw(&id)
+            })
+            .await?;
             output::agent(&status, as_json, human)?
         }
         ["agent"] => {
@@ -295,7 +340,10 @@ pub async fn perform(
         ["agent", "status"] => {
             let client = client(matches, timeout)?;
             let id = args.get_one::<String>("JOB_ID").unwrap();
-            let status = request(timeout, cancel, client.get_agent_status_raw(id)).await?;
+            let status = request(timeout, cancel, Replay::Any, || {
+                client.get_agent_status_raw(id)
+            })
+            .await?;
             ensure!(
                 accepted(&status),
                 "status request failed: {}",

@@ -46,7 +46,9 @@ fn schema(args: &ArgMatches) -> Result<Option<serde_json::Value>> {
     }
 }
 
-pub fn scrape(args: &ArgMatches) -> Result<ScrapeOptions> {
+/// Returns the options and whether several formats were requested. An
+/// extraction schema or prompt adds its format without counting as one.
+pub fn scrape(args: &ArgMatches) -> Result<(ScrapeOptions, bool)> {
     let mut formats = native_list::<Format>(args, "format")?.unwrap_or_else(|| {
         vec![if args.get_flag("html") {
             Format::Html
@@ -54,6 +56,7 @@ pub fn scrape(args: &ArgMatches) -> Result<ScrapeOptions> {
             Format::Markdown
         }]
     });
+    let mut requested = formats.len();
     let json = JsonOptions {
         prompt: one(args, "json-prompt"),
         schema: schema(args)?,
@@ -76,12 +79,14 @@ pub fn scrape(args: &ArgMatches) -> Result<ScrapeOptions> {
                 ..Default::default()
             });
         } else {
+            requested += 1;
             formats.push(Format::ScreenshotWithOptions(ScreenshotOptions {
                 full_page: Some(true),
                 ..Default::default()
             }));
         }
     } else if args.get_flag("screenshot") && !formats.contains(&Format::Screenshot) {
+        requested += 1;
         formats.push(Format::Screenshot);
     }
     let actions = if let Some(path) = args.get_one::<std::path::PathBuf>("actions-file") {
@@ -97,7 +102,7 @@ pub fn scrape(args: &ArgMatches) -> Result<ScrapeOptions> {
         args.get_one::<crate::args::Actions>("actions")
             .map(|actions| actions.0.clone())
     };
-    Ok(ScrapeOptions {
+    let options = ScrapeOptions {
         formats: Some(formats),
         only_main_content: one(args, "only-main-content"),
         include_tags: strings(args, "include-tags"),
@@ -116,7 +121,8 @@ pub fn scrape(args: &ArgMatches) -> Result<ScrapeOptions> {
         location: location(args),
         actions,
         ..Default::default()
-    })
+    };
+    Ok((options, requested > 1))
 }
 
 pub fn map(args: &ArgMatches) -> Result<MapOptions> {

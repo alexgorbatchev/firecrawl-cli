@@ -19,10 +19,10 @@
 
 - Requests use the configured endpoint's `/v2` API. The server performs website access and may consume credits; `--max-credits` sets a budget for autonomous tasks.
 - There is no local configuration file or cache. Page-cache options control the server's cache. Schema and browser-action files are read before remote work.
-- A single page format returns its content. Multiple formats or `--json` return JSON. With `AGENT=1`, JSON stays compact even with `--pretty`.
+- One page format prints the first non-empty content returned, in the order Markdown, JSON, HTML, raw HTML, and otherwise the metadata. `--schema` and `--json-prompt` do not count as another format. Multiple formats or `--json` return JSON. With `AGENT=1`, JSON stays compact even with `--pretty`.
 - Results go to stdout; warnings, timing, recovery IDs and errors go to stderr. Output files replace their destination atomically and keep its permissions; their parent directory must already exist.
 - Client deadlines use durations such as `30s`. Endpoint timeouts use milliseconds. `agent --timeout` and `agent create --wait-timeout` bound the complete polling stage after creation.
-- Redirects and automatic retries are disabled. If creation or cancellation loses its response, the remote operation can still have succeeded. Inspect server activity or the known job ID before retrying. Interrupting a wait does not cancel the remote job.
+- Requests that fail in transport or with HTTP 408, 409 or 5xx are repeated up to three times, after 0.5, 1 and 2 seconds, with a new deadline for each attempt. Agent creation is repeated only when the server could not be reached. Redirects are disabled. If creation or cancellation loses its response, the remote operation can still have succeeded. Inspect server activity or the known job ID before retrying. Interrupting a wait does not cancel the remote job.
 - Exit 0 means success, exit 1 means validation, API, timeout, failed waiting task, or output failure; exit 130 means local cancellation. Inspecting a failed task still succeeds when its status is retrieved successfully.
 
 # Installation
@@ -67,7 +67,7 @@ Use a job ID with `firecrawl agent status <JOB_ID>` or `firecrawl agent cancel <
 
 # Options & Flags
 
-Global options apply to domain commands. Flags have no short alias unless listed. Booleans accept `--flag` for true, or `--flag=true` and `--flag=false`. Empty environment variables count as unset.
+Global options apply to domain commands. Flags have no short alias unless listed. Booleans accept `--flag` for true, or `--flag=true` and `--flag=false`. Empty environment variables count as unset. Unset endpoint options are not sent, so the server chooses their values.
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -84,7 +84,7 @@ Global options apply to domain commands. Flags have no short alias unless listed
 | :--- | :--- | :--- | :--- |
 | `--format <FORMAT>` | — | `markdown` | Repeat or separate formats with commas; see the page reference for accepted names. |
 | `--html` | — | `false` | Select HTML; conflicts with `--format`. |
-| `--only-main-content[=BOOL]` | — | `true` | Include only main page content. |
+| `--only-main-content[=BOOL]` | — | unset | Include only main page content, or with `=false` all of it. |
 | `--include-tags <TAGS>`, `--exclude-tags <TAGS>` | — | unset | Repeated or comma-separated tag filters. |
 | `--wait-for <MS>` | — | unset | Rendering delay in milliseconds. |
 | `--timeout <DURATION>` | — | `5m` | Client deadline, like `--request-timeout`. |
@@ -111,7 +111,7 @@ Global options apply to domain commands. Flags have no short alias unless listed
 | `--search <TEXT>` | — | unset | Filter discovered links. |
 | `--sitemap <MODE>` | — | unset | `skip`, `include`, `only`, or another value the server accepts. |
 | `--include-subdomains[=BOOL]`, `--ignore-query-parameters[=BOOL]` | — | unset | Include subdomains and ignore query strings when deduplicating. |
-| `--limit <COUNT>` | — | `100` | Maximum links, 1–100000. |
+| `--limit <COUNT>` | — | unset | Maximum links, 1–100000. |
 | `--timeout-ms <MS>` | — | unset | Positive server timeout in milliseconds. |
 | `--timeout <SECONDS>` | — | unset | The same timeout in seconds. |
 | `--wait` | — | `false` | Accepted; mapping always waits. |
@@ -124,13 +124,13 @@ Global options apply to domain commands. Flags have no short alias unless listed
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--limit <COUNT>` | — | `5` | Results per source, 1–100. |
+| `--limit <COUNT>` | — | unset | Results per source, 1–100. |
 | `--sources <SOURCES>` | — | server default | `web`, `images`, `news`; repeat or separate with commas. |
 | `--categories <CATEGORIES>` | — | unset | `github`, `research`, `pdf`, `developer`; developer is a separate index and cannot be combined with other categories. |
 | `--tbs <FILTER>` | — | unset | Time filter such as `qdr:w`. |
 | `--location <TEXT>` | — | unset | Geographic search location. |
-| `--country <CODE>` | — | `US` | Two-letter country. |
-| `--timeout-ms <MS>`, `--timeout <MS>` | — | `60000` | Server search timeout. |
+| `--country <CODE>` | — | unset | Two-letter country. |
+| `--timeout-ms <MS>`, `--timeout <MS>` | — | unset | Server search timeout. |
 | `--ignore-invalid-urls[=BOOL]` | — | unset | Filter invalid URLs. |
 | `--scrape` | — | `false` | Extract result content. |
 | `--scrape-formats <FORMATS>` | — | `markdown` when scraping | Repeated or comma-separated page formats; requires `--scrape`. |
