@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 17:18
-last_modified: 2026-10-14 17:38
+last_modified: 2026-11-30 15:00
 status: current
 ---
 
@@ -22,6 +22,9 @@ These commands print the selected help page without API access. `help` trailing 
 
 - `firecrawl help`
 - `firecrawl help help`
+- `firecrawl help scrape`
+- `firecrawl help map`
+- `firecrawl help search`
 - `firecrawl help page`
 - `firecrawl help page scrape`
 - `firecrawl help site`

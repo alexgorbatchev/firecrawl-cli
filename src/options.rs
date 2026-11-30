@@ -85,9 +85,14 @@ pub fn scrape(args: &ArgMatches) -> Result<ScrapeOptions> {
         formats.push(Format::Screenshot);
     }
     let actions = if let Some(path) = args.get_one::<std::path::PathBuf>("actions-file") {
-        let bytes =
-            std::fs::read(path).with_context(|| format!("reading actions {}", path.display()))?;
-        Some(serde_json::from_slice(&bytes).context("parsing browser actions")?)
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading actions {}", path.display()))?;
+        Some(
+            crate::args::parse_actions(&text)
+                .map_err(anyhow::Error::msg)
+                .context("parsing browser actions")?
+                .0,
+        )
     } else {
         args.get_one::<crate::args::Actions>("actions")
             .map(|actions| actions.0.clone())
@@ -121,7 +126,10 @@ pub fn map(args: &ArgMatches) -> Result<MapOptions> {
         include_subdomains: one(args, "include-subdomains"),
         ignore_query_parameters: one(args, "ignore-query-parameters"),
         limit: one(args, "limit"),
-        timeout: one(args, "timeout-ms"),
+        timeout: one::<u32>(args, "timeout")
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| seconds * 1000)
+            .or_else(|| one(args, "timeout-ms")),
         location: location(args),
         ..Default::default()
     })
@@ -146,7 +154,9 @@ pub fn search(args: &ArgMatches) -> Result<SearchOptions> {
         tbs: one(args, "tbs"),
         location: one(args, "location"),
         country: one(args, "country"),
-        timeout: one(args, "timeout-ms"),
+        timeout: one::<u32>(args, "timeout")
+            .filter(|milliseconds| *milliseconds > 0)
+            .or_else(|| one(args, "timeout-ms")),
         ignore_invalid_urls: one(args, "ignore-invalid-urls"),
         scrape_options,
         ..Default::default()

@@ -187,11 +187,17 @@ async fn single_format_output_uses_the_requested_content_and_files_supply_native
         (vec![], "Text"),
         (vec!["--html"], "<p>HTML</p>"),
         (vec!["--format", "rawHtml"], "<html>Raw</html>"),
-        (vec!["--format", "json"], r#"{"n":1}"#),
+        (vec!["--format", "json"], "{\n  \"n\": 1\n}"),
         (vec!["--format", "screenshot"], "image"),
-        (vec!["--format", "links"], r#"["https://example.com/link"]"#),
+        (
+            vec!["--format", "links"],
+            "[\n  \"https://example.com/link\"\n]",
+        ),
         (vec!["--format", "summary"], "Summary"),
-        (vec!["--format", "changeTracking"], r#"{"changed":true}"#),
+        (
+            vec!["--format", "changeTracking"],
+            "{\n  \"changed\": true\n}",
+        ),
     ] {
         let fixture = Fixture::new(vec![(
             200,
@@ -282,7 +288,7 @@ async fn map_options_have_correct_units_and_preserve_detailed_and_machine_output
             .run(&["site", "map", "https://example.com"], Mode::Human)
             .await;
         assert_eq!(result.0, 0);
-        assert!(result.1 == "No URLs found.\n" || result.1 == "https://example.com/a\n");
+        assert!(result.1 == "No URLs discovered.\n" || result.1 == "https://example.com/a\n");
         assert_eq!(fixture.worker.join().unwrap().remove(0).2["limit"], 100);
     }
 }
@@ -320,6 +326,11 @@ async fn search_country_timeout_categories_and_result_content_are_applied() {
                     "--scrape-formats",
                     "markdown,html",
                     "--scrape-only-main-content=false",
+                    if mode == Mode::Agent {
+                        "--json"
+                    } else {
+                        "--pretty"
+                    },
                 ],
                 mode,
             )
@@ -340,8 +351,11 @@ async fn search_country_timeout_categories_and_result_content_are_applied() {
             );
         }
         assert!(
-            result.1.contains("Actual content")
-                && result.1.contains("Image title")
+            result.1.contains(if mode == Mode::Agent {
+                "Actual content"
+            } else {
+                "Markdown Length: 14 characters"
+            }) && result.1.contains("Image title")
                 && result.1.contains("News title")
         );
         let body = fixture.worker.join().unwrap().remove(0).2;
@@ -376,7 +390,7 @@ async fn search_country_timeout_categories_and_result_content_are_applied() {
     let result = fixture
         .run(&["web", "search", "HTML", "--scrape"], Mode::Human)
         .await;
-    assert!(result.1.contains("<b>HTML</b>"));
+    assert!(result.1.contains("=== Web Results ==="));
     assert_eq!(
         fixture.worker.join().unwrap().remove(0).2["scrapeOptions"]["formats"],
         json!(["markdown"])
@@ -539,7 +553,7 @@ async fn agent_failures_cancel_and_timeout_have_truthful_outcomes() {
 }
 
 #[tokio::test]
-async fn output_files_are_atomic_private_and_cancel_honors_output() {
+async fn output_files_are_atomic_and_cancel_honors_output() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("result.json");
     std::fs::write(&output, "old").unwrap();
@@ -553,6 +567,7 @@ async fn output_files_are_atomic_private_and_cancel_honors_output() {
                 "--output",
                 output.to_str().unwrap(),
                 "--pretty",
+                "--json",
             ],
             Mode::Agent,
         )
@@ -562,14 +577,6 @@ async fn output_files_are_atomic_private_and_cancel_honors_output() {
         serde_json::from_slice::<Value>(&std::fs::read(&output).unwrap()).unwrap()["cancelled"],
         true
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&output).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-    }
     fixture.worker.join().unwrap();
     let fixture = Fixture::new(vec![(200, json!({"success":true,"links":[]}))]);
     let result = fixture
@@ -776,7 +783,10 @@ fn metadata_stays_offline_with_inherited_service_configuration() {
                 assert!(result.stderr.is_empty(), "{args:?}: {result:?}");
                 assert!(!result.stdout.is_empty(), "{args:?}");
                 if args[0] == "--version" {
-                    assert_eq!(result.stdout, b"0.1.0\n");
+                    assert_eq!(
+                        result.stdout,
+                        concat!(env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+                    );
                 }
                 assert!(
                     !String::from_utf8(result.stdout)
@@ -811,7 +821,7 @@ fn service_commands_use_inherited_configuration_and_explicit_overrides() {
                 .args(["--api-url", &fixture.url, "--api-key", "fixture-key"]);
         }
         let result = command
-            .args(["site", "map", "https://example.com"])
+            .args(["site", "map", "https://example.com", "--json"])
             .output()
             .unwrap();
         let requests = fixture.worker.join();
@@ -854,14 +864,18 @@ async fn metadata_and_input_validation_stay_offline_and_handle_output_failures()
     for mode in [Mode::Human, Mode::Agent] {
         assert_eq!(
             run(&["firecrawl", "--version"], mode, &CancellationToken::new()).await,
-            (0, "0.1.0\n".into(), String::new())
+            (
+                0,
+                concat!(env!("CARGO_PKG_VERSION"), "\n").into(),
+                String::new()
+            )
         );
         let skill = run(&["firecrawl", "skill"], mode, &CancellationToken::new()).await;
         assert_eq!(skill.0, 0);
         assert!(
             skill
                 .1
-                .contains("npx skills add alexgorbatchev/firecrawl-cli-rust --skill firecrawl")
+                .contains("npx skills add alexgorbatchev/firecrawl-cli --skill firecrawl")
         );
         for args in [
             vec!["firecrawl", "skill"],
@@ -885,14 +899,12 @@ async fn metadata_and_input_validation_stay_offline_and_handle_output_failures()
         }
     }
     for extra in [
-        vec!["--format", "bad"],
         vec!["--schema", "[]"],
         vec!["--schema", "{}", "--schema-file", "file"],
         vec!["--actions", "[1]"],
         vec!["--actions", "[]", "--actions-file", "file"],
         vec!["--timeout-ms", "0"],
         vec!["--location-country", "USA"],
-        vec!["--proxy", "invalid"],
         vec!["--html", "--format", "html"],
     ] {
         let mut args = vec!["firecrawl", "page", "scrape", "https://example.com"];

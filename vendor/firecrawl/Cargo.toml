@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "firecrawl"
-version = "2.21.5"
+version = "2.22.0"
 authors = [
     "Gergő Móricz <mogery@firecrawl.dev>",
     "sanix-darker <sanixdk@gmail.com>",
@@ -24,7 +24,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Official Rust SDK for Firecrawl API v2."
+description = "Rust SDK for Firecrawl: search, scrape, parse, crawl, map, and interact with the web, and run Agent and Monitor jobs."
 homepage = "https://www.firecrawl.dev/"
 readme = "README.md"
 keywords = [
@@ -61,10 +61,13 @@ name = "v2_e2e"
 path = "tests/v2_e2e.rs"
 
 [dependencies.reqwest]
-version = "0.12"
+version = "0.13"
+default-features = false
 features = [
     "json",
     "multipart",
+    "query",
+    "rustls",
 ]
 
 [dependencies.serde]
@@ -78,7 +81,7 @@ version = "1"
 version = "3"
 
 [dependencies.thiserror]
-version = "1"
+version = "2"
 
 [dependencies.tokio]
 version = "1"

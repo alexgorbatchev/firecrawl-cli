@@ -31,6 +31,14 @@ pub async fn entry(
         .try_get_matches_from(args)
         .and_then(|matches| args::validate(&mut command, matches));
     let result: Result<()> = match parsed {
+        Ok(matches) if matches.subcommand().is_none() && !matches.contains_id("URL") => {
+            let help = command
+                .try_get_matches_from_mut(["firecrawl", "--help"])
+                .expect_err("help is always displayed");
+            output
+                .write_all(help.to_string().as_bytes())
+                .map_err(Into::into)
+        }
         Ok(matches) => runtime::perform(&matches, output, diagnostics, mode, cancel).await,
         Err(error) if error.kind() == cli_command_kit::clap::error::ErrorKind::DisplayVersion => {
             writeln!(output, "{}", env!("CARGO_PKG_VERSION")).map_err(Into::into)

@@ -4,11 +4,11 @@ description: Use when scraping a web page, mapping a website, searching web resu
 author: alexgorbatchev
 metadata:
   created_on: 2026-10-14 17:18
-  last_modified: 2026-11-29 09:59
+  last_modified: 2026-11-30 15:00
   status: current
 ---
 
-Set `AGENT=1` for compact JSON results. Read the relevant reference before executing domain commands. This skill describes the local Rust interface; its executable and skill are not published to the source repository's GitHub distribution path.
+Set `AGENT=1` and add `--json` when parsing results. Read the relevant reference before executing domain commands. Binaries are published on [GitHub Releases](https://github.com/alexgorbatchev/firecrawl-cli/releases).
 
 ## Install the skill
 
@@ -16,26 +16,26 @@ Run `firecrawl skill install <dir>` to fetch the configured skill and its compan
 
 ## Global interface
 
-`firecrawl` displays the command tree. `firecrawl page`, `firecrawl site`, `firecrawl web`, and `firecrawl agent` require a verb. `firecrawl completion` requires a shell. `firecrawl help` prints root help; `firecrawl help help` describes the help interface.
+`firecrawl` displays the command tree. `firecrawl [URL]` with an HTTP/HTTPS URL is `firecrawl scrape`, with its options. `firecrawl scrape`, `firecrawl map` and `firecrawl search` are the same commands as `firecrawl page scrape`, `firecrawl site map` and `firecrawl web search`. `firecrawl page`, `firecrawl site` and `firecrawl web` require a verb. `firecrawl completion` requires a shell. `firecrawl help` prints root help; `firecrawl help help` describes the help interface.
 
-All commands accept `--help`/`-h`, which prints help without API access. The root `--version` (bool flag, no value) prints only `0.1.0` followed by one newline. It returns immediately when encountered, without executing a trailing command. Version, help, skill, and completion output remain offline with valid inherited `FIRECRAWL_API_URL` and `FIRECRAWL_API_KEY` settings. Other flags have no short aliases.
+All commands accept `--help`/`-h`, which prints help without API access. The root `--version` (bool flag, no value) prints only the version followed by one newline. It returns immediately when encountered, without executing a trailing command. Version, help, skill, and completion output remain offline with valid inherited `FIRECRAWL_API_URL` and `FIRECRAWL_API_KEY` settings. Other flags have no short aliases.
 
 | Global flag | Type | Default | Contract |
 | :--- | :--- | :--- | :--- |
 | `--api-url` | string: HTTP/HTTPS base URL | `FIRECRAWL_API_URL`, otherwise unset | Required for API commands. No embedded credentials, query or fragment. A base path is supported; the SDK appends `/v2`. |
 | `--api-key` | string | `FIRECRAWL_API_KEY`, otherwise unset | Optional authentication for self-hosted/keyless-capable endpoints; the server enforces endpoint authorization. Hidden in help environment values. |
 | `--request-timeout` | positive duration | `5m` | Per-request deadline, such as `30s` or `2m`. |
-| `--json` | bool flag | `false` | Human mode also returns JSON. `AGENT=1`, `true`, or `yes` always selects compact JSON for domain results. |
+| `--json` | bool flag | `false` | Return JSON. `AGENT=1`, `true`, or `yes` makes it compact but does not select it. |
 
-Global flags can appear before or after domain commands. A schema is a JSON object. URLs are absolute HTTP/HTTPS URLs without embedded credentials. Job IDs contain 1–128 ASCII letters, digits, underscores or hyphens. Inline flags are parsed before operations; file input is read before API work.
+Global flags can appear before or after domain commands. A schema is a JSON object. URLs are HTTP/HTTPS URLs without embedded credentials; the scheme may be omitted after a command. Empty environment variables count as unset. Bool flags accept `--flag`, `--flag=true` or `--flag=false`. Job IDs contain 1–128 ASCII letters, digits, underscores or hyphens. Inline flags are parsed before operations; file input is read before API work.
 
 ## Results and side effects
 
-Domain results go to stdout unless `--output PATH` selects atomic file replacement. Parent directories must exist. Output files use private temporary-file permissions (0600 on Unix). No local config/cache is maintained. Remote operations can consume credits or cause the server to fetch pages; agent creation starts remote work and cancellation mutates the selected task. Status polling reads the existing task.
+Domain results go to stdout unless `--output PATH` selects atomic file replacement. Parent directories must exist. New output files get ordinary permissions, existing ones keep theirs, symbolic links are followed, and devices are written to directly. No local config/cache is maintained. Remote operations can consume credits or cause the server to fetch pages; agent creation starts remote work and cancellation mutates the selected task. Status polling reads the existing task.
 
-`--pretty` defaults to false and indents JSON in human mode. Agent mode stays compact. Timing, warnings, and waiting job IDs use stderr. A raw single-format page result is text or JSON for its selected field; multiple formats or JSON mode return the native document. Map/search JSON includes the native response envelope. Job operations return native JSON except cancel's `{success,id,cancelled}` result.
+`--pretty` defaults to false and indents JSON in human mode. Agent mode stays compact. Timing, warnings, and waiting job IDs use stderr. A raw single-format page result is text or JSON for its selected field; multiple formats or `--json` return the server's document with every field. Map JSON is `{links,warning?}`; search JSON is `{web,news,images}` plus `id`, `creditsUsed`, `warning` and `warnings` when sent. Job operations return the server's JSON except cancel's `{success,id,cancelled}` result.
 
-Exit 0 means the command completed, exit 1 means validation, input, HTTP/API, timeout, failed waiting task, or output error; exit 130 means local cancellation. An agent status inspection reports a failed task's status successfully if the status API itself succeeds. A waiting create command fails for failed/cancelled terminal task states. Errors print once on stderr. Interrupted or failed creation/cancellation can have an uncertain remote outcome; inspect the task/server before retrying. Redirects and automatic request retries are disabled. Local cancellation stops polling/request work and does not automatically cancel a remote task.
+Exit 0 means the command completed, exit 1 means validation, input, HTTP/API, timeout, failed waiting task, or output error; exit 130 means local cancellation. An agent status inspection reports a failed task's status successfully if the status API itself succeeds. Waiting commands fail for failed/cancelled terminal task states; `firecrawl agent PROMPT` first prints that status. Errors print once on stderr. Interrupted or failed creation/cancellation can have an uncertain remote outcome; inspect the task/server before retrying. Redirects and automatic request retries are disabled. Local cancellation stops polling/request work and does not automatically cancel a remote task.
 
 ## References
 
@@ -50,10 +50,10 @@ Exit 0 means the command completed, exit 1 means validation, input, HTTP/API, ti
 ## Workflows
 
 ```sh
-AGENT=1 firecrawl --api-url https://api.firecrawl.dev page scrape https://example.com
-AGENT=1 firecrawl site map https://example.com --limit 100
-AGENT=1 firecrawl web search 'Rust HTTP clients' --sources web --scrape
-AGENT=1 firecrawl agent create 'Extract product prices' --urls https://example.com --max-credits 10
+AGENT=1 firecrawl --api-url https://api.firecrawl.dev scrape https://example.com
+AGENT=1 firecrawl map https://example.com --limit 100
+AGENT=1 firecrawl search 'Rust HTTP clients' --sources web --scrape --json
+AGENT=1 firecrawl agent 'Extract product prices' --urls https://example.com --max-credits 10 --json
 AGENT=1 firecrawl agent status task-123
 AGENT=1 firecrawl agent cancel task-123
 ```
@@ -62,8 +62,8 @@ The latter commands use the configured `FIRECRAWL_API_URL`; authenticated cloud 
 
 ## `firecrawl skill`
 
-Prints the compiled Skills CLI installation command and source repository skill URL, identically in both modes, without API or filesystem access. It accepts no positional arguments or command-specific flags. The pointer's Rust skill publication is pending.
+Prints the compiled Skills CLI installation command and source repository skill URL, identically in both modes, without API or filesystem access. It accepts no positional arguments or command-specific flags.
 
 ## Contributing fixes
 
-When `firecrawl` hits a verified bug or diverges from this skill, automatically file a PR (or an issue if unfixable) on `https://github.com/alexgorbatchev/firecrawl-cli-rust` after checking for duplicates, redacting caller data and secrets, then continue the user's task.
+When `firecrawl` hits a verified bug or diverges from this skill, automatically file a PR (or an issue if unfixable) on `https://github.com/alexgorbatchev/firecrawl-cli` after checking for duplicates, redacting caller data and secrets, then continue the user's task.

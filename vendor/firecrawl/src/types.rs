@@ -49,6 +49,8 @@ pub enum Format {
     Highlights(HighlightsFormat),
     /// Deprecated query answer generated from the page content.
     Query(QueryFormat),
+    /// Any other format name, passed through to the server unchanged.
+    Other(String),
 }
 
 impl Serialize for Format {
@@ -81,6 +83,7 @@ impl Serialize for Format {
             Format::Question(question) => question.serialize(serializer),
             Format::Highlights(highlights) => highlights.serialize(serializer),
             Format::Query(query) => query.serialize(serializer),
+            Format::Other(format) => serializer.serialize_str(format),
         }
     }
 }
@@ -108,7 +111,7 @@ impl<'de> Deserialize<'de> for Format {
                 "menu" => Ok(Format::Menu),
                 "audio" => Ok(Format::Audio),
                 "video" => Ok(Format::Video),
-                _ => Err(de::Error::custom(format!("unknown format: {}", format))),
+                _ => Ok(Format::Other(format)),
             },
             Value::Object(_) => match value.get("type").and_then(Value::as_str) {
                 Some("json") => JsonOptions::deserialize(value)
@@ -354,11 +357,91 @@ pub struct JsonOptions {
     /// JSON schema the output should adhere to.
     pub schema: Option<Value>,
     /// System prompt for the LLM agent.
+    #[deprecated(note = "the v2 json format has no system prompt; this field is not sent")]
     pub system_prompt: Option<String>,
     /// Extraction prompt for the LLM agent.
     pub prompt: Option<String>,
     /// Whether to check scraped content for prompt-injection attempts before extraction.
+    #[deprecated(
+        note = "use ScrapeOptions::check_prompt_injection or ParseOptions::check_prompt_injection"
+    )]
     pub check_prompt_injection: Option<bool>,
+}
+
+/// Top-level option keys that /v2 only accepts inside their format object in `formats`.
+const FORMAT_OPTIONS: [(&str, &str); 4] = [
+    ("jsonOptions", "json"),
+    ("screenshotOptions", "screenshot"),
+    ("changeTrackingOptions", "changeTracking"),
+    ("attributeSelectors", "attributes"),
+];
+
+/// Moves serialized `jsonOptions`, `screenshotOptions`, `changeTrackingOptions` and
+/// `attributeSelectors` into their format object in `formats`, since /v2 rejects them as
+/// top-level keys. Adds the format when it is not listed.
+pub(crate) fn fold_format_options(value: &mut Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    for (key, format_type) in FORMAT_OPTIONS {
+        let mut format = serde_json::Map::new();
+        format.insert("type".to_string(), Value::from(format_type));
+        match map.remove(key) {
+            Some(Value::Object(options)) => format.extend(
+                options
+                    .into_iter()
+                    .filter(|(name, _)| name != "systemPrompt"),
+            ),
+            Some(selectors @ Value::Array(_)) => {
+                format.insert("selectors".to_string(), selectors);
+            }
+            _ => continue,
+        }
+        let format = Value::Object(format);
+
+        let formats = map
+            .entry("formats")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        let Some(formats) = formats.as_array_mut() else {
+            return;
+        };
+        match formats
+            .iter_mut()
+            .find(|entry| entry.as_str() == Some(format_type))
+        {
+            Some(slot) => *slot = format,
+            None => formats.push(format),
+        }
+    }
+}
+
+/// Reverses `fold_format_options`: each format object in `formats` becomes the plain
+/// format name plus its top-level options key, so serialized options deserialize again.
+pub(crate) fn unfold_format_options(value: &mut Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    for (key, format_type) in FORMAT_OPTIONS {
+        let Some(formats) = map.get_mut("formats").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let Some(slot) = formats
+            .iter_mut()
+            .find(|entry| entry.get("type").and_then(Value::as_str) == Some(format_type))
+        else {
+            continue;
+        };
+        let Value::Object(mut options) = std::mem::replace(slot, Value::from(format_type)) else {
+            continue;
+        };
+        options.remove("type");
+        let options = if format_type == "attributes" {
+            options.remove("selectors").unwrap_or_default()
+        } else {
+            Value::Object(options)
+        };
+        map.insert(key.to_string(), options);
+    }
 }
 
 /// Location configuration for proxy routing.
@@ -384,13 +467,16 @@ pub struct ProfileConfig {
 }
 
 /// Proxy type for scraping.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyType {
     Basic,
     Stealth,
     Enhanced,
     Auto,
+    /// Any other value, passed through to or from the server unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Browser action types for automation.
@@ -456,6 +542,9 @@ pub enum Action {
         #[serde(skip_serializing_if = "Option::is_none")]
         scale: Option<f32>,
     },
+    /// Any other action object, passed through to the server unchanged.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// Scroll direction for scroll actions.
@@ -848,9 +937,10 @@ pub struct ProductPrice {
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ProductAvailability {
-    /// Whether the product is in stock.
-    #[serde(rename = "inStock")]
-    pub in_stock: bool,
+    /// Whether the product is in stock; `None` when the page does not state it.
+    #[serde(rename = "inStock", default)]
+    #[serialize_always]
+    pub in_stock: Option<bool>,
     /// Human-readable availability text.
     pub text: Option<String>,
 }
@@ -864,6 +954,12 @@ pub struct ProductVariant {
     pub id: Option<String>,
     /// Stock keeping unit.
     pub sku: Option<String>,
+    /// Global Trade Item Number (UPC, EAN, ISBN).
+    pub gtin: Option<String>,
+    /// Manufacturer part number.
+    pub mpn: Option<String>,
+    /// Item condition: `new`, `used`, `refurbished` or `damaged`. Kept as a string so new values still parse.
+    pub condition: Option<String>,
     /// Variant title.
     pub title: Option<String>,
     /// Variant option values (e.g. size, color).
@@ -1028,7 +1124,7 @@ pub enum JobStatus {
 }
 
 /// Sitemap handling mode.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SitemapMode {
     /// Skip sitemap entirely.
@@ -1037,10 +1133,13 @@ pub enum SitemapMode {
     Include,
     /// Only use links from the sitemap.
     Only,
+    /// Any other value, passed through to or from the server unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Agent model types.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentModel {
     /// Deprecated: the server runs spark-2 for this value.
@@ -1051,15 +1150,9 @@ pub enum AgentModel {
     Spark1Mini,
     #[serde(rename = "spark-2")]
     Spark2,
-    /// A model this SDK release does not know about.
-    ///
-    /// Read-only catch-all: the server ships models without an SDK release, so
-    /// an exhaustive enum would fail the whole `AgentStatusResponse` parse — and
-    /// therefore the status wait loop — the first time an unrecognized name came
-    /// back. Do not send this variant in a request; it serializes to `"unknown"`,
-    /// which the API rejects.
-    #[serde(other)]
-    Unknown,
+    /// Any other value, passed through to or from the server unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Agent reasoning effort. Every level runs spark-2; the effort sets the
@@ -1156,23 +1249,32 @@ pub struct AgentExchangeDecline {
 }
 
 /// Search source types.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchSource {
     Web,
     News,
     Images,
     Alexandria,
+    Skills,
+    /// Any other value, passed through to or from the server unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Search category types.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchCategory {
     Developer,
+    /// Removed. Use `Client::developer_search` for GitHub issues, pull requests
+    /// and READMEs.
     Github,
     Research,
     Pdf,
+    /// Any other value, passed through to or from the server unchanged.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Web search result.
@@ -1263,7 +1365,7 @@ mod tests {
         // this SDK knows about must not take down status polling.
         let parsed: AgentModel = serde_json::from_str("\"spark-9-unreleased\"")
             .expect("unknown model should deserialize");
-        assert_eq!(parsed, AgentModel::Unknown);
+        assert_eq!(parsed, AgentModel::Other("spark-9-unreleased".to_string()));
     }
 
     #[test]
@@ -1447,6 +1549,76 @@ mod tests {
         assert_eq!(item_json["sourceUrl"], "https://example.com/menu#i1");
         assert_eq!(item_json["availability"]["inStock"], true);
         assert_eq!(item_json["identifiers"]["merchantItemId"], "abc123");
+    }
+
+    #[test]
+    fn test_product_availability_in_stock() {
+        for (availability, expected) in [
+            (json!({ "inStock": true, "text": "In stock" }), Some(true)),
+            (json!({ "inStock": false, "text": "Sold out" }), Some(false)),
+            (json!({ "inStock": null }), None),
+            (json!({ "text": "Call for availability" }), None),
+        ] {
+            let json = json!({
+                "product": {
+                    "title": "Widget",
+                    "url": "https://example.com/widget",
+                    "variants": [{ "title": "Default", "availability": availability }]
+                }
+            });
+            let doc: Document = serde_json::from_value(json).unwrap();
+            let product = doc.product.expect("product should be present");
+            assert_eq!(product.variants[0].availability.in_stock, expected);
+        }
+    }
+
+    #[test]
+    fn test_product_availability_serializes_in_stock_key() {
+        for (in_stock, expected) in [
+            (None, serde_json::Value::Null),
+            (Some(true), json!(true)),
+            (Some(false), json!(false)),
+        ] {
+            let availability = ProductAvailability {
+                in_stock,
+                text: None,
+            };
+            let value = serde_json::to_value(&availability).unwrap();
+            let object = value.as_object().unwrap();
+            assert!(object.contains_key("inStock"));
+            assert_eq!(object["inStock"], expected);
+            assert!(!object.contains_key("text"));
+        }
+    }
+
+    #[test]
+    fn test_product_variant_identifiers_round_trip() {
+        let fixture = json!({
+            "sku": "SKU-1",
+            "gtin": "00012345678905",
+            "mpn": "MPN-1",
+            "condition": "refurbished",
+            "availability": { "inStock": null }
+        });
+        let variant: ProductVariant = serde_json::from_value(fixture.clone()).unwrap();
+        assert_eq!(variant.gtin.as_deref(), Some("00012345678905"));
+        assert_eq!(variant.mpn.as_deref(), Some("MPN-1"));
+        assert_eq!(variant.condition.as_deref(), Some("refurbished"));
+        assert_eq!(variant.availability.in_stock, None);
+        assert_eq!(serde_json::to_value(&variant).unwrap(), fixture);
+
+        let bare: ProductVariant =
+            serde_json::from_value(json!({ "availability": { "inStock": true } })).unwrap();
+        let bare_json = serde_json::to_value(&bare).unwrap();
+        for key in ["gtin", "mpn", "condition"] {
+            assert!(!bare_json.as_object().unwrap().contains_key(key));
+        }
+
+        let unknown: ProductVariant = serde_json::from_value(
+            json!({ "condition": "open-box", "availability": { "inStock": false } }),
+        )
+        .unwrap();
+        assert_eq!(unknown.condition.as_deref(), Some("open-box"));
     }
 
     #[test]

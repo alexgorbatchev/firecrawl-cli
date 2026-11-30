@@ -1,7 +1,12 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use cli_command_kit::{Mode, clap::ArgMatches};
 use serde::Serialize;
-use std::{io::Write, path::Path};
+use serde_json::{Map, Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 pub fn json(value: &impl Serialize, pretty: bool) -> Result<String> {
     Ok(if pretty {
@@ -12,121 +17,217 @@ pub fn json(value: &impl Serialize, pretty: bool) -> Result<String> {
 }
 
 pub fn emit(args: &ArgMatches, text: &str, output: &mut impl Write) -> Result<()> {
-    if let Some(path) = args.get_one::<std::path::PathBuf>("output") {
-        let parent = path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(parent)
-            .with_context(|| format!("creating output in {}", parent.display()))?;
-        file.write_all(text.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist(path)
-            .with_context(|| format!("saving output {}", path.display()))?;
-    } else {
-        writeln!(output, "{text}")?;
+    match args.get_one::<PathBuf>("output") {
+        Some(path) if !path.as_os_str().is_empty() => save(path, text),
+        _ => Ok(writeln!(output, "{text}")?),
     }
+}
+
+/// Replaces a regular file atomically. New files get the permissions any
+/// created file would; existing files keep theirs.
+fn save(path: &Path, text: &str) -> Result<()> {
+    let existing = fs::metadata(path).ok();
+    if existing
+        .as_ref()
+        .is_some_and(|metadata| !metadata.is_file() && !metadata.is_dir())
+    {
+        // Devices and pipes are written to, never replaced.
+        return fs::write(path, text).with_context(|| format!("writing output {}", path.display()));
+    }
+    // Follow symbolic links to the file they name.
+    let target = match existing {
+        Some(_) => fs::canonicalize(path)
+            .with_context(|| format!("resolving output {}", path.display()))?,
+        None => path.to_owned(),
+    };
+    let parent = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    #[cfg(not(unix))]
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = tempfile::Builder::new();
+        builder.permissions(fs::Permissions::from_mode(0o666));
+        builder
+    };
+    let mut file = builder
+        .tempfile_in(parent)
+        .with_context(|| format!("creating output in {}", parent.display()))?;
+    file.write_all(text.as_bytes())?;
+    if let Some(metadata) = existing.filter(fs::Metadata::is_file) {
+        file.as_file().set_permissions(metadata.permissions())?;
+    }
+    file.as_file().sync_all()?;
+    file.persist(&target)
+        .with_context(|| format!("saving output {}", path.display()))?;
     Ok(())
 }
 
 pub fn document(
-    doc: &firecrawl::Document,
+    doc: &Value,
     formats: &[firecrawl::Format],
     as_json: bool,
+    human: bool,
     pretty: bool,
 ) -> Result<String> {
     if as_json || formats.len() > 1 {
-        return json(doc, pretty);
+        return json(doc, pretty || as_json && human);
     }
-    let value = serde_json::to_value(doc)?;
     let format = serde_json::to_value(&formats[0])?;
     let name = format
         .as_str()
-        .or_else(|| format.get("type").and_then(serde_json::Value::as_str))
+        .or_else(|| format.get("type").and_then(Value::as_str))
         .context("output format has no name")?;
-    match value.get(name) {
-        Some(serde_json::Value::String(text)) => Ok(text.clone()),
-        Some(content) => json(content, pretty),
-        None => json(doc, pretty),
+    match doc.get(name) {
+        Some(Value::String(text)) => Ok(text.clone()),
+        Some(content) if !content.is_null() => json(content, human),
+        _ => json(doc, human),
     }
 }
 
-pub fn map(data: &firecrawl::MapResponse, detailed: bool) -> String {
-    if data.links.is_empty() {
-        return "No URLs found.".into();
+/// Reduces a map response to its links, as objects, and its warning.
+pub fn map_data(response: &Value) -> Result<Value> {
+    let data = response.get("data").unwrap_or(response);
+    let links = match data.get("links") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(links)) => links
+            .iter()
+            .map(|link| match link {
+                Value::String(url) => json!({"url": url}),
+                link => link.clone(),
+            })
+            .collect(),
+        Some(_) => anyhow::bail!("map response links are not a list"),
+    };
+    let mut result = Map::from_iter([("links".to_owned(), Value::Array(links))]);
+    if let Some(warning) = response.get("warning").filter(|value| !value.is_null()) {
+        result.insert("warning".into(), warning.clone());
     }
-    data.links
-        .iter()
-        .map(|link| {
-            if detailed {
-                format!(
-                    "{}\n  {}\n  {}",
-                    link.url,
-                    link.title.as_deref().unwrap_or(""),
-                    link.description.as_deref().unwrap_or("")
-                )
-            } else {
-                link.url.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    Ok(Value::Object(result))
 }
 
-pub fn search(data: &firecrawl::SearchData) -> String {
-    let mut lines = Vec::new();
-    if let Some(web) = &data.web {
-        for item in web {
-            match item {
-                firecrawl::SearchResultOrDocument::WebResult(result) => {
-                    lines.push(format!(
-                        "Web: {}\n{}\n{}",
-                        result.title.as_deref().unwrap_or(""),
-                        result.url,
-                        result.description.as_deref().unwrap_or("")
-                    ));
-                }
-                firecrawl::SearchResultOrDocument::Document(doc) => {
-                    lines.push(format!(
-                        "Web: {}\n{}",
-                        doc.metadata
-                            .as_ref()
-                            .and_then(|meta| meta.source_url.as_deref())
-                            .unwrap_or(""),
-                        doc.markdown
-                            .as_deref()
-                            .or(doc.html.as_deref())
-                            .unwrap_or("")
-                    ));
-                }
+fn field<'a>(value: &'a Value, name: &str) -> &'a str {
+    value.get(name).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn items<'a>(data: &'a Value, name: &str) -> &'a [Value] {
+    data.get(name)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+pub fn map(data: &Value, detailed: bool) -> String {
+    let links = items(data, "links");
+    if links.is_empty() {
+        return "No URLs discovered.".into();
+    }
+    let lines = links.iter().map(|link| {
+        let mut line = field(link, "url").to_owned();
+        if detailed {
+            let (title, description) = (field(link, "title"), field(link, "description"));
+            if !title.is_empty() {
+                line.push_str(&format!(" (Title: {title})"));
+            }
+            if !description.is_empty() {
+                line.push_str(&format!(" - {description}"));
             }
         }
-    }
-    if let Some(news) = &data.news {
-        for result in news {
-            lines.push(format!(
-                "News: {}\n{}\n{}",
-                result.title.as_deref().unwrap_or(""),
-                result.url.as_deref().unwrap_or(""),
-                result.snippet.as_deref().unwrap_or("")
-            ));
+        line
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Reduces a search response to its result lists, keeping every result field,
+/// plus the job ID, credits, and notices when the server sent them.
+pub fn search_data(response: &Value) -> Result<Value> {
+    let mut data = match response.get("data") {
+        Some(Value::Object(data)) => data.clone(),
+        Some(_) => anyhow::bail!("search response has no result object"),
+        None => {
+            let mut data = response.as_object().cloned().unwrap_or_default();
+            data.remove("success");
+            data
+        }
+    };
+    for name in ["id", "creditsUsed", "warning", "warnings"] {
+        if let Some(value) = response.get(name).filter(|value| !value.is_null()) {
+            data.insert(name.into(), value.clone());
         }
     }
-    if let Some(images) = &data.images {
-        for result in images {
-            lines.push(format!(
-                "Image: {}\n{}\n{}",
-                result.title.as_deref().unwrap_or(""),
-                result.url.as_deref().unwrap_or(""),
-                result.image_url.as_deref().unwrap_or("")
-            ));
+    let data = Value::Object(data);
+    for name in ["web", "news", "images"] {
+        let list = data.get(name).unwrap_or(&Value::Null);
+        ensure!(
+            list.is_null() || list.is_array(),
+            "search response {name} results are not a list"
+        );
+    }
+    Ok(data)
+}
+
+pub fn search(data: &Value) -> String {
+    let mut text = String::new();
+    for (name, heading) in [("web", "Web"), ("news", "News"), ("images", "Image")] {
+        let items = items(data, name);
+        if items.is_empty() {
+            continue;
+        }
+        text.push_str(&format!("=== {heading} Results ===\n\n"));
+        for (index, item) in items.iter().enumerate() {
+            text.push_str(&format!("[{}] {}\n", index + 1, field(item, "title")));
+            text.push_str(&format!("    URL: {}\n", field(item, "url")));
+            let snippet = match field(item, "description") {
+                "" => field(item, "snippet"),
+                description => description,
+            };
+            if !snippet.is_empty() {
+                text.push_str(&format!("    Snippet: {snippet}\n"));
+            }
+            let markdown = field(item, "markdown");
+            if !markdown.is_empty() {
+                text.push_str(&format!(
+                    "    Markdown Length: {} characters\n",
+                    markdown.len()
+                ));
+            }
+            text.push('\n');
         }
     }
-    if lines.is_empty() {
+    if text.is_empty() {
         "No search results found.".into()
     } else {
-        lines.join("\n\n")
+        text
     }
+}
+
+pub fn agent(status: &Value, as_json: bool, human: bool) -> Result<String> {
+    if as_json {
+        return json(status, human);
+    }
+    let success = status.get("success") == Some(&Value::Bool(true));
+    let mut text = format!(
+        "=== Agent Execution Results ===\nStatus:       {}\nSuccess:      {success}\n",
+        field(status, "status")
+    );
+    let model = field(status, "model");
+    if !model.is_empty() {
+        text.push_str(&format!("Model Used:   {model}\n"));
+    }
+    if let Some(credits) = status.get("creditsUsed").filter(|value| !value.is_null()) {
+        text.push_str(&format!("Credits Used: {credits}\n"));
+    }
+    let error = field(status, "error");
+    if !error.is_empty() {
+        text.push_str(&format!("Error Details: {error}\n"));
+    }
+    if let Some(data) = status.get("data").filter(|value| !value.is_null()) {
+        text.push_str("\nExtracted Data:\n");
+        text.push_str(&json(data, human)?);
+    }
+    Ok(text)
 }
 
 pub fn warning(value: Option<&str>, diagnostics: &mut impl Write, mode: Mode) -> Result<()> {

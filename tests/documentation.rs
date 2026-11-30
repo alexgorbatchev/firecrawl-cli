@@ -91,7 +91,7 @@ async fn guide_matches_the_native_interface_and_every_help_path_has_the_agent_al
     assert_eq!(outputs[0], outputs[1]);
     assert!(
         String::from_utf8(outputs.remove(0)).unwrap().contains(
-            "https://github.com/alexgorbatchev/firecrawl-cli-rust/tree/main/skills/firecrawl\n"
+            "https://github.com/alexgorbatchev/firecrawl-cli/tree/main/skills/firecrawl\n"
         )
     );
     for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
