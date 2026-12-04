@@ -34,7 +34,7 @@ status: current
 
 ## Verification and boundaries
 
-- Any runtime-result change requires a corresponding test-file change and at least 90% line coverage; `scripts/` is excluded. Record meaningful red/green and actual disabled/restored behavior under `.tmp/`.
+- For executable behavior changes, add or update meaningful behavioral tests and apply the coverage scope and metrics in the `programming` skill. Record meaningful red/green and actual disabled/restored behavior under `.tmp/`.
 - Use local HTTP servers and isolated files for tests. Never use live API credentials or perform paid tasks as a verification shortcut.
 - Never publish releases, tags, packages, or production deployments without explicit user authorization. Releases are built by `.github/workflows/release.yml` for pushed `v*` tags; keep its archive names.
 - Scope formatting to this project's explicit files; external Git dependencies have separate owners.
